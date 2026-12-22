@@ -219,8 +219,10 @@ def main(argv=None) -> int:
 
         # Recover the old bridge's API tokens so already-paired Echos keep
         # working instead of getting 401s until they re-pair.
-        old_config = args.old_config
-        if not old_config:
+        old_configs = []
+        if args.old_config:
+            old_configs = [args.old_config]
+        else:
             db_dir = os.path.dirname(os.path.abspath(args.import_habridge))
             root = os.path.dirname(db_dir)
             for candidate in (
@@ -228,19 +230,22 @@ def main(argv=None) -> int:
                 os.path.join(db_dir, "habridge.config"),
             ):
                 if os.path.exists(candidate):
-                    old_config = candidate
-                    break
-        if old_config:
+                    old_configs.append(candidate)
+        if old_configs:
             from habridge.migration import import_old_users
             from habridge.persistence import save_tokens
 
-            recovered = import_old_users(store.bridge_store, old_config)
-            if recovered:
+            total = 0
+            for old_config in old_configs:
+                recovered = import_old_users(store.bridge_store, old_config)
+                if recovered:
+                    total += len(recovered)
+                    print(
+                        f"Recovered {len(recovered)} old API token(s) from {old_config}",
+                        file=sys.stderr,
+                    )
+            if total:
                 save_tokens(args.tokens, store.bridge_store.tokens)
-                print(
-                    f"Recovered {len(recovered)} old API token(s) from {old_config}",
-                    file=sys.stderr,
-                )
 
     # Only write the cache when something changed or the file is missing,
     # to keep SD card writes minimal on steady-state boots.

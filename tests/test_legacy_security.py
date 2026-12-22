@@ -88,7 +88,7 @@ class CandidateKeysTest(unittest.TestCase):
 
 class ExtractTokensTest(unittest.TestCase):
     def _write_config(self, tmp, users, key):
-        descriptor = {"useLinkButton": True, "users": users}
+        descriptor = {"useLinkButton": True, "whitelist": users}
         blob = _encrypt_cbc(_pad(json.dumps(descriptor).encode("utf-8")), key)
         path = os.path.join(tmp, "habridge.config")
         with open(path, "w", encoding="utf-8") as fh:
@@ -97,17 +97,25 @@ class ExtractTokensTest(unittest.TestCase):
 
     def test_extracts_with_default_key(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = self._write_config(tmp, {"tok1": {"username": "tok1"}}, ls.DEFAULT_KEY)
+            path = self._write_config(tmp, {"a" * 32: {"name": "Echo#1.2.3.4"}}, ls.DEFAULT_KEY)
             tokens = ls.extract_tokens(path, [ls.DEFAULT_KEY])
-            self.assertEqual(tokens, {"tok1": "old ha-bridge"})
+            self.assertEqual(tokens, {"a" * 32: "Echo#1.2.3.4"})
 
     def test_extracts_with_runsh_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             with open(os.path.join(tmp, "run.sh"), "w", encoding="utf-8") as fh:
                 fh.write("java -Dsecurity.key=customKey9 -jar x\n")
-            path = self._write_config(tmp, {"aaa": {}, "bbb": {}}, "customKey9")
+            path = self._write_config(tmp, {"b" * 32: {"name": "A"}, "c" * 32: {}}, "customKey9")
             tokens = ls.extract_tokens(path, ls.candidate_keys(tmp))
-            self.assertEqual(sorted(tokens), ["aaa", "bbb"])
+            self.assertEqual(sorted(tokens), ["b" * 32, "c" * 32])
+            self.assertEqual(tokens["b" * 32], "A")
+            self.assertEqual(tokens["c" * 32], "old ha-bridge")
+
+    def test_skips_non_hex_placeholders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_config(tmp, {"nouser": {"name": "x"}, "d" * 32: {"name": "y"}}, ls.DEFAULT_KEY)
+            tokens = ls.extract_tokens(path, [ls.DEFAULT_KEY])
+            self.assertEqual(tokens, {"d" * 32: "y"})
 
     def test_missing_file_returns_empty(self):
         self.assertEqual(ls.extract_tokens("/nonexistent/habridge.config"), {})
@@ -130,15 +138,15 @@ class _FakeStore:
 class ImportOldUsersTest(unittest.TestCase):
     def test_merges_into_store(self):
         with tempfile.TemporaryDirectory() as tmp:
-            descriptor = {"users": {"echo1": {"username": "echo1"}}}
+            descriptor = {"whitelist": {"e" * 32: {"name": "Echo#192.168.0.43"}}}
             blob = _encrypt_cbc(_pad(json.dumps(descriptor).encode("utf-8")), ls.DEFAULT_KEY)
             config = os.path.join(tmp, "habridge.config")
             with open(config, "w", encoding="utf-8") as fh:
                 json.dump({"securityData": blob}, fh)
             store = _FakeStore()
             tokens = import_old_users(store, config, runsh_dir=tmp)
-            self.assertEqual(tokens, {"echo1": "old ha-bridge"})
-            self.assertIn("echo1", store.tokens)
+            self.assertEqual(tokens, {"e" * 32: "Echo#192.168.0.43"})
+            self.assertIn("e" * 32, store.tokens)
             self.assertIn("pre-paired", store.tokens)
 
 

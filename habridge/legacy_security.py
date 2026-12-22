@@ -74,7 +74,7 @@ _S = [
      [13, 6, 4, 9, 8, 15, 3, 0, 11, 1, 2, 12, 5, 10, 14, 7],
      [1, 10, 13, 0, 6, 9, 8, 7, 4, 15, 14, 3, 11, 5, 2, 12]],
     [[7, 13, 14, 3, 0, 6, 9, 10, 1, 2, 8, 5, 11, 12, 4, 15],
-     [13, 8, 11, 5, 6, 15, 0, 3, 4, 7, 2, 12, 1, 14, 9, 0][:15] + [9],
+     [13, 8, 11, 5, 6, 15, 0, 3, 4, 7, 2, 12, 1, 10, 14, 9],
      [10, 6, 9, 0, 12, 11, 7, 13, 15, 1, 3, 14, 5, 2, 8, 4],
      [3, 15, 0, 6, 10, 1, 13, 8, 9, 4, 5, 11, 12, 7, 2, 14]],
     [[2, 12, 4, 1, 7, 10, 11, 6, 8, 5, 3, 15, 13, 0, 14, 9],
@@ -216,7 +216,16 @@ def extract_tokens(config_path: str, keys=None) -> dict:
             descriptor = json.loads(decrypt_security_data(blob, key))
         except (ValueError, TypeError):
             continue
-        users = descriptor.get("users") or {}
-        return {str(name): "old ha-bridge" for name in users if name}
+        whitelist = descriptor.get("whitelist") or {}
+        if whitelist:
+            tokens = {}
+            for token, info in whitelist.items():
+                if not re.fullmatch(r"[0-9a-f]{32}", str(token)):
+                    continue  # placeholders like "nouser" are not API tokens
+                label = info.get("name") if isinstance(info, dict) else None
+                tokens[str(token)] = label or "old ha-bridge"
+            if tokens:
+                return tokens
+        return {}
     log.warning("could not decrypt securityData in %s with any known key", config_path)
     return {}
