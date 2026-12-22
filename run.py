@@ -25,7 +25,7 @@ import time
 
 from habridge import store
 from habridge.config import load_config
-from habridge.persistence import load_devices, load_scenes, save_devices
+from habridge.persistence import load_devices, load_scenes, save_devices, save_scenes
 from habridge.server import make_server
 from habridge.ssdp import SSDPResponder
 
@@ -245,26 +245,37 @@ def main(argv=None) -> int:
     # 3. Pull once from Domoticz, then persist. Pull again via the web UI.
     domoticz_url = str(domoticz.get("url", "") or "")
     pulled = 0
+    scenes_pulled = 0
     pull_error = None
     if domoticz_url and not args.no_pull:
-        from habridge.domoticz import sync_devices
+        from habridge.domoticz import sync_devices, sync_scenes
 
+        domoticz_user = str(domoticz.get("username", "") or "")
+        domoticz_pass = str(domoticz.get("password", "") or "")
         pulled, pull_error = sync_devices(
-            store.bridge_store,
-            domoticz_url,
-            str(domoticz.get("username", "") or ""),
-            str(domoticz.get("password", "") or ""),
+            store.bridge_store, domoticz_url, domoticz_user, domoticz_pass
         )
+        if pull_error is None:
+            # Scenes travel with the device pull: Domoticz keeps the scene
+            # plans, the bridge mirrors them (activation fires switchscene).
+            scenes_pulled, scenes_error = sync_scenes(
+                store.bridge_store, domoticz_url, domoticz_user, domoticz_pass
+            )
+            if scenes_error:
+                print(f"Domoticz scene pull failed: {scenes_error}", file=sys.stderr)
         if pull_error:
             # Never crash on an unreachable server: print *why* and continue
             # from the cache. The reason also lands in the UI activity feed.
             print(f"Domoticz pull failed: {pull_error}", file=sys.stderr)
             event_feed.emit(KIND_DOMOTICZ, f"Startup pull failed: {pull_error}")
         else:
-            event_feed.emit(
-                KIND_DOMOTICZ,
-                f"Startup pull: {pulled} new device(s), {len(store.bridge_store.lights)} total",
+            message = (
+                f"Startup pull: {pulled} new device(s), "
+                f"{len(store.bridge_store.lights)} total"
             )
+            if scenes_pulled:
+                message += f", {scenes_pulled} new scene(s)"
+            event_feed.emit(KIND_DOMOTICZ, message)
 
     # Migration feature: import the old Java ha-bridge configuration (its
     # device.db keeps the familiar Alexa names and exposure parity).
@@ -321,6 +332,8 @@ def main(argv=None) -> int:
     # to keep SD card writes minimal on steady-state boots.
     if pulled or imported or not os.path.exists(args.devices):
         save_devices(args.devices, store.bridge_store)
+    if scenes_pulled or not os.path.exists(args.scenes):
+        save_scenes(args.scenes, store.bridge_store)
 
     advertise_ip = args.advertise_ip or _detect_ip()
 
