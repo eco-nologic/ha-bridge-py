@@ -32,6 +32,9 @@ Functions:
         test_rename_updates_alexa_name_and_saves: rename sets override + saves.
         test_group_action_controls_members: group action drives member lights.
         test_scene_create_activate_delete: scene store/activate/delete cycle.
+        test_scene_switch_appears_as_light_and_fires_scene: scenes exist as switches.
+        test_native_scene_switch_applies_captured_states: native scene switches apply states.
+        test_scene_switch_rename_mirrors_scene: renaming a scene switch renames the scene.
         test_color_state_triggers_color_url: hue/sat state calls color URL.
         test_put_body_does_not_desync_keepalive: PUT body doesn't break keep-alive.
         test_domoticz_config_update_and_persist: Domoticz config update + save.
@@ -580,6 +583,80 @@ class TestHueServer(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 400)
         finally:
             store.bridge_store.scenes.pop("domo-scene-8", None)
+
+    def test_scene_switch_appears_as_light_and_fires_scene(self):
+        """A scene is exposed to Alexa as a switch light; turning it on fires it."""
+        from habridge.models import Scene
+
+        store.bridge_store.scenes["domo-scene-7"] = Scene(
+            id="domo-scene-7",
+            name="Cosy",
+            command_url=f"http://127.0.0.1:{self.backend_port}/scene7",
+        )
+        store.sync_scene_lights(store.bridge_store)
+        try:
+            # The switch shows up in the lights listing under the scene name.
+            _, lights = self._request("GET", "/api/testuser/lights")
+            self.assertIn("scene-7", lights)
+            self.assertEqual(lights["scene-7"]["name"], "Cosy")
+
+            # Turning it on fires the scene command and answers in the Philips
+            # success-array format.
+            backend_calls.clear()
+            status, resp = self._request(
+                "PUT", "/api/testuser/lights/scene-7/state", {"on": True}
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(resp, [{"success": {"/lights/scene-7/state/on": True}}])
+            self.assertIn("/scene7", backend_calls)
+        finally:
+            store.bridge_store.scenes.pop("domo-scene-7", None)
+            store.sync_scene_lights(store.bridge_store)
+
+    def test_native_scene_switch_applies_captured_states(self):
+        """A bridge-native scene switch applies its captured states instead."""
+        from habridge.models import Scene
+
+        store.bridge_store.scenes["scene-ab12cd34"] = Scene(
+            id="scene-ab12cd34",
+            name="Movie",
+            states={"1": {"on": True}},
+        )
+        store.sync_scene_lights(store.bridge_store)
+        try:
+            backend_calls.clear()
+            status, resp = self._request(
+                "PUT", "/api/testuser/lights/scene-ab12cd34/state", {"on": True}
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                resp, [{"success": {"/lights/scene-ab12cd34/state/on": True}}]
+            )
+            # Member light 1 was switched on through its own backend URL.
+            self.assertIn("/on", backend_calls)
+        finally:
+            store.bridge_store.lights["1"].state.on = False
+            store.bridge_store.scenes.pop("scene-ab12cd34", None)
+            store.sync_scene_lights(store.bridge_store)
+
+    def test_scene_switch_rename_mirrors_scene(self):
+        """Renaming a scene switch renames the scene (single source of truth)."""
+        from habridge.models import Scene
+
+        store.bridge_store.scenes["domo-scene-9"] = Scene(id="domo-scene-9", name="Party")
+        store.sync_scene_lights(store.bridge_store)
+        try:
+            status, _ = self._request(
+                "PUT", "/api/testuser/lights/scene-9", {"name": "Disco"}
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(store.bridge_store.scenes["domo-scene-9"].name_override, "Disco")
+            # The mirrored light follows the scene name.
+            _, lights = self._request("GET", "/api/testuser/lights")
+            self.assertEqual(lights["scene-9"]["name"], "Disco")
+        finally:
+            store.bridge_store.scenes.pop("domo-scene-9", None)
+            store.sync_scene_lights(store.bridge_store)
 
     def test_color_state_triggers_color_url(self):
         """Hue/sat updates substitute values into the light's color URL."""

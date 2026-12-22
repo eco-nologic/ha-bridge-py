@@ -278,6 +278,10 @@ def main(argv=None) -> int:
                 message += f", {scenes_pulled} new scene(s)"
             event_feed.emit(KIND_DOMOTICZ, message)
 
+    # Every scene also exists as a virtual switch light, so Alexa's Hue skill
+    # (which never imports Hue scenes as devices) can trigger them by name.
+    store.sync_scene_lights(store.bridge_store)
+
     # Migration feature: import the old Java ha-bridge configuration (its
     # device.db keeps the familiar Alexa names and exposure parity).
     imported = False

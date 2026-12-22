@@ -37,7 +37,7 @@ from .events import KIND_ALEXA, events
 from .logbuffer import buffer as log_buffer
 from .management_handler import ManagementHandler
 from .request_handler import LINK_TIMEOUT_SECONDS
-from .store import bridge_store
+from .store import bridge_store, scene_for_light, sync_scene_lights
 from .webui import render_page
 
 log = logging.getLogger("habridge.server")
@@ -340,6 +340,8 @@ class HueRequestHandler(ManagementHandler):
                 self._send(404, {"error": f"scene {scene_id} not found"})
                 return
             del bridge_store.scenes[scene_id]
+        # The scene's virtual switch light goes with it.
+        sync_scene_lights(bridge_store)
         self._save_scenes()
         self._send(200, {"success": f"/scenes/{scene_id} was deleted"})
 
@@ -410,6 +412,7 @@ class HueRequestHandler(ManagementHandler):
         configured — the only per-light disk writes in the whole app.
         """
         store_key = hue.resolve_light_id(light_id)
+        scene = None
         with bridge_store.lock:
             light = bridge_store.lights.get(store_key) if store_key else None
             if light is None:
@@ -426,6 +429,15 @@ class HueRequestHandler(ManagementHandler):
             if "name" not in body and "exposed" not in body:
                 self._send(400, {"error": "nothing to update (send name and/or exposed)"})
                 return
+            # Scene switches mirror their scene: the scene stays the single
+            # source of truth, so the rename/exposure survives restarts and
+            # shows up in the scenes list too.
+            scene = scene_for_light(bridge_store, store_key) if store_key else None
+            if scene is not None:
+                if "name" in body:
+                    scene.name_override = light.name_override
+                if "exposed" in body:
+                    scene.exposed = light.exposed
             success = {}
             if "name" in body:
                 success[f"/lights/{light_id}/name"] = {"value": light.name_override}
@@ -437,6 +449,8 @@ class HueRequestHandler(ManagementHandler):
             }
 
         self._save_devices()
+        if scene is not None:
+            self._save_scenes()
         log.info("light %s updated (%s)", light_id, "exposed" if "exposed" in body else "renamed")
         self._send(200, payload)
 
@@ -474,6 +488,8 @@ class HueRequestHandler(ManagementHandler):
                 "source_name": scene.name,
                 "exposed": scene.exposed,
             }
+        # Keep the mirrored switch light (name, exposure) in sync.
+        sync_scene_lights(bridge_store)
         self._save_scenes()
         log.info("scene %s updated (%s)", scene_id,
                  "name+exposed" if ("name" in body and "exposed" in body)
@@ -488,8 +504,28 @@ class HueRequestHandler(ManagementHandler):
             if light is None:
                 self._send(404, {"error": f"light {light_id} not found"})
                 return
-            success, url = apply_changes(light, body)
-        # Backend call runs outside the lock so a slow device never blocks others.
+            # A bridge-native scene switch has no command URL: turning it on
+            # applies the scene's captured states light by light, exactly like
+            # scene activation. Domoticz scene switches carry their switchscene
+            # command in on_url and take the normal path below.
+            scene = scene_for_light(bridge_store, store_key) if store_key else None
+            member_urls = []
+            if scene is not None and not scene.command_url and body.get("on"):
+                for lid, changes in scene.states.items():
+                    member = bridge_store.lights.get(lid)
+                    if member is None:
+                        continue
+                    _, member_url = apply_changes(member, changes)
+                    if member_url:
+                        member_urls.append((member, member_url))
+                light.state.on = True
+                success = {"on": {"value": True}}
+                url = None
+            else:
+                success, url = apply_changes(light, body)
+        # Backend calls run outside the lock so a slow device never blocks others.
+        for member, member_url in member_urls:
+            fire(member, member_url)
         fire(light, url)
         # Real Hue (and the old Java bridge) answer with an array of
         # single-key success objects carrying raw values — one per attribute.

@@ -24,7 +24,7 @@ from .events import KIND_ALEXA, KIND_DOMOTICZ, KIND_INFO, events
 from .models import Scene
 from .persistence import save_admin_config, save_domoticz_config
 from .request_handler import LINK_TIMEOUT_SECONDS, RequestHandler
-from .store import bridge_store
+from .store import bridge_store, scene_for_light, sync_scene_lights
 
 log = logging.getLogger("habridge.management_handler")
 
@@ -124,6 +124,11 @@ class ManagementHandler(RequestHandler):
             log.warning("Domoticz scene pull failed: %s", scenes_error)
         else:
             self._save_scenes()
+
+        # Every scene also exists as a virtual switch light: Alexa's Hue skill
+        # never imports Hue scenes as devices, so the switch is what the Echo
+        # actually sees ("Alexa, turn on <scene name>").
+        sync_scene_lights(bridge_store)
 
         scene_total = sum(1 for s in bridge_store.scenes.values() if s.command_url)
         message = f"Domoticz pull: {added} new device(s), {len(bridge_store.lights)} total"
@@ -255,6 +260,8 @@ class ManagementHandler(RequestHandler):
             scene = Scene(id=scene_id, name=name, states=states)
             bridge_store.scenes[scene_id] = scene
 
+        # The new scene gets its virtual switch light right away.
+        sync_scene_lights(bridge_store)
         self._save_scenes()
         self._send(200, {"id": scene_id, "name": name, "success": {f"/scenes/{scene_id}/name": {"value": name}}})
 
