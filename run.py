@@ -54,6 +54,7 @@ def main(argv=None) -> int:
     parser.add_argument("--scenes", default="scenes.json", help="Scene cache file (written on scene changes)")
     parser.add_argument("--domoticz-config", default="domoticz.json", help="Domoticz connection settings (writable from the web UI)")
     parser.add_argument("--admin-config", default="admin.json", help="Management login settings (writable from the web UI)")
+    parser.add_argument("--tokens", default="tokens.json", help="API-token registry (written when apps pair)")
     parser.add_argument("--no-pull", action="store_true", help="Skip the startup Domoticz pull (use cache only)")
     parser.add_argument("--import-habridge", default="", metavar="DEVICE_DB",
                         help="Import the old Java ha-bridge device.db: keeps its Alexa names "
@@ -113,6 +114,13 @@ def main(argv=None) -> int:
         # password change on first connection. Saving an empty username from
         # the UI disables auth for good (admin.json then exists).
         admin_auth = {"username": "admin", "password": "admin", "must_change": True}
+
+    # API tokens (Hue-style authentication): previously paired apps keep
+    # working across restarts; the default pre-paired token is always valid.
+    from habridge.persistence import load_tokens
+
+    with store.bridge_store.lock:
+        store.bridge_store.tokens.update(load_tokens(args.tokens))
 
     # 1. Manual devices from config are always fresh.
     for light in lights:
@@ -188,6 +196,7 @@ def main(argv=None) -> int:
     httpd = make_server((args.host, args.port))
     httpd.devices_path = args.devices
     httpd.scenes_path = args.scenes
+    httpd.tokens_path = args.tokens
     httpd.domoticz_cfg = domoticz
     httpd.domoticz_config_path = args.domoticz_config
     httpd.admin_auth = admin_auth

@@ -17,6 +17,8 @@ Functions:
     load_domoticz_config: Read Domoticz settings; {} when missing.
     save_admin_config: Atomically persist admin login settings to a file.
     load_admin_config: Read admin login settings; {} when missing.
+    save_tokens: Atomically persist the API-token registry.
+    load_tokens: Read the API-token registry; {} when missing.
 """
 
 import json
@@ -221,3 +223,24 @@ def load_admin_config(path: str) -> dict:
         "password": str(data.get("password", "") or ""),
         "must_change": bool(data.get("must_change", False)),
     }
+
+
+def save_tokens(path: str, tokens: dict) -> None:
+    """Atomically persist the API-token registry (token -> app label)."""
+    payload = {"version": 1, "tokens": {str(t): str(lbl) for t, lbl in tokens.items()}}
+    _atomic_write(path, payload, ".tokens-")
+
+
+def load_tokens(path: str) -> dict:
+    """Read the saved API-token registry; {} when missing or unreadable."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (FileNotFoundError, ValueError, OSError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    tokens = data.get("tokens")
+    if not isinstance(tokens, dict):
+        return {}
+    return {str(t): str(lbl) for t, lbl in tokens.items()}

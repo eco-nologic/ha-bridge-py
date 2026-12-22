@@ -170,6 +170,8 @@ class TestManagement(unittest.TestCase):
         store.bridge_store.lights.clear()
         store.bridge_store.groups.clear()
         store.bridge_store.scenes.clear()
+        # API-token auth: register the token these tests call the API with.
+        store.bridge_store.tokens["testuser"] = "test"
         store.bridge_store.add_light(
             Light(id="1", name="Lamp",
                   on_url=f"http://127.0.0.1:{cls.backend_port}/on",

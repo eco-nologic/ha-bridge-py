@@ -7,7 +7,7 @@ description comment — concatenated in :func:`render_page`:
 
     PAGE_HEAD / CSS / BODY_START   document head and stylesheet
     TOOLBAR / SETTINGS             top buttons, Settings menu + panels
-    ACTIVITY / LINK                activity feed, Alexa link window
+    ACTIVITY / LINK                activity feed, Alexa link window + API token
     SCENES / GROUPS / DEVICES      scene chips, group cards, device grid
     RULES / LOGMODAL               rules list, in-memory log viewer modal
     JS_HELPERS / JS_LINK / JS_SETTINGS_MENU / JS_DEVICES / JS_REFRESH /
@@ -139,7 +139,8 @@ ACTIVITY = """
 <div id="events" class="events"><span class="meta">Waiting for events…</span></div>
 """
 
-# Alexa link window card: Allow/Disable button + status (driven by JS_LINK).
+# Alexa link window card: Allow/Disable button, API-token display and status
+# (driven by JS_LINK).
 LINK = """
 <h2>Alexa link</h2>
 <div class="card" style="max-width:440px">
@@ -147,9 +148,11 @@ LINK = """
     <button id="linkToggle">Allow link</button>
     <span id="link-status" class="meta" style="margin:0">Link disabled</span>
   </div>
+  <div class="row"><label>API token</label><input id="api-token" type="text" readonly style="font-family:monospace"></div>
   <div class="meta" style="margin-top:8px">Alexa can only pair while the link window is open.
   It closes automatically after 240 seconds. Default: disabled — the state is
-  never saved to disk.</div>
+  never saved to disk. Each app that pairs gets its own API token (stored in
+  tokens.json); the token above is the bridge's default, pre-paired one.</div>
 </div>
 """
 
@@ -504,6 +507,7 @@ async function refresh() {
   linkOpen = !!link.open;
   linkSecondsLeft = link.seconds_left || 0;
   updateLinkUi();
+  $("#api-token").value = status.username || "";
 
   // --- settings panels (fill once, don't clobber while typing) ---
   const domo = status.domoticz || {};

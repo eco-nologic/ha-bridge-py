@@ -38,6 +38,7 @@ from .persistence import (
     save_devices,
     save_domoticz_config,
     save_scenes,
+    save_tokens,
 )
 from .store import bridge_store
 from .webui import render_page
@@ -180,6 +181,32 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         if path:
             save_devices(path, bridge_store)
 
+    def _save_tokens(self) -> None:
+        """Persist the API-token registry when a path is configured."""
+        path = str(getattr(self.server, "tokens_path", "") or "")
+        if path:
+            save_tokens(path, bridge_store.tokens)
+
+    def _require_api_token(self, user: str) -> bool:
+        """True when the /api/<token> segment is a known API token.
+
+        API-token authentication (Hue-style): every Hue API call must carry
+        a token issued by the bridge — the pre-paired default token or one
+        minted when an app pairs through the link window. Management routes
+        are exempt (they use Basic auth) and the pairing endpoint itself
+        (POST /api) is open by design.
+        """
+        if bridge_store.token_ok(user):
+            return True
+        log.warning("rejected Hue API call: unknown token %.8s...", user)
+        self._send(
+            401,
+            [{"error": {"type": 1, "address": user,
+                        "description": "unauthorized user, use the bridge API token "
+                                       "(press \"Allow link\" in the web UI to pair)"}}],
+        )
+        return False
+
     def _visible_lights(self) -> dict:
         """Lights exposed to Alexa; hidden ones stay out of the Hue API."""
         return {lid: l for lid, l in bridge_store.lights.items() if l.exposed}
@@ -229,6 +256,11 @@ class HueRequestHandler(BaseHTTPRequestHandler):
 
         match = _API_RE.match(path)
         if match:
+            # API-token auth for Hue reads; the Domoticz-settings read is a
+            # management route (Basic auth inside _api_get).
+            sub = (match.group(2) or "").rstrip("/")
+            if sub != "/domoticz" and not self._require_api_token(match.group(1)):
+                return
             self._api_get(match.group(2) or "")
             return
 
@@ -361,18 +393,26 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         """Route POST requests: Alexa pairing, Domoticz pull, clears, scene create."""
         path = urlparse(self.path).path
         if path == "/api":
-            # Emulates "press the link button": hand out a username, but only
-            # while the link window is open (web UI "Allow link", which
-            # auto-closes after LINK_TIMEOUT_SECONDS). Like a real bridge,
-            # pairing is refused when the button has not been "pressed".
+            # Emulates "press the link button": mint a fresh API token for
+            # the pairing app, but only while the link window is open (web UI
+            # "Allow link", which auto-closes after LINK_TIMEOUT_SECONDS).
+            # Like a real bridge, pairing is refused when the button has not
+            # been "pressed". The devicetype label is kept for the UI/log.
             if time.monotonic() >= getattr(self.server, "link_until", 0.0):
                 self._send(
                     403,
                     {"error": 'link disabled — press "Allow link" in the web UI first'},
                 )
                 return
-            events.emit(KIND_ALEXA, "Alexa linked (link window was open)")
-            self._send(200, [{"success": {"username": bridge_store.username}}])
+            body = self._read_json_body()
+            label = ""
+            if isinstance(body, list) and body and isinstance(body[0], dict):
+                label = str(body[0].get("devicetype", "") or "")
+            token = bridge_store.issue_token(label)
+            self._save_tokens()
+            events.emit(KIND_ALEXA, f"App paired ({label or 'unknown'}), new API token issued")
+            log.info("issued API token for %s", label or "unknown app")
+            self._send(200, [{"success": {"username": token}}])
             return
         if path == "/pull":
             if not self._require_auth():
@@ -497,6 +537,8 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         body = self._read_json_body()
         match = _STATE_RE.match(path)
         if match:
+            if not self._require_api_token(match.group(1)):
+                return
             self._set_state(match.group(2), body)
             return
         match = _LIGHT_UPDATE_RE.match(path)
@@ -507,11 +549,15 @@ class HueRequestHandler(BaseHTTPRequestHandler):
             return
         match = _GROUP_ACTION_RE.match(path)
         if match:
+            if not self._require_api_token(match.group(1)):
+                return
             self._group_action(match.group(2), body)
             return
         match = _SCENE_STATE_RE.match(path)
         if match:
             if not self._require_auth():
+                return
+            if not self._require_api_token(match.group(1)):
                 return
             self._activate_scene(match.group(2))
             return

@@ -340,6 +340,22 @@ UDN/serial so Alexa can keep recognizing the same bridge.
 If you previously ran ha-bridge, **stop it first** — two bridges answering SSDP
 with Hue identity on one network confuses discovery.
 
+### API-token authentication
+
+Hue-style API-token auth guards the Hue API: every `/api/<token>/...` call must
+carry a token the bridge has issued.
+
+- The bridge ships with one **pre-paired default token** (shown in the web UI,
+  Alexa link section) so already-paired Echo devices keep working — including
+  after a restart.
+- **New apps pair like on a real bridge**: press *Allow link*, and the app's
+  `POST /api` request receives a **fresh random token** instead of sharing the
+  default. Issued tokens persist in `tokens.json` (written only on pairing),
+  so paired apps survive reboots.
+- Unknown tokens get a `401` with a Hue-style error body; management routes
+  (Domoticz settings, admin login, scenes management) stay on Basic auth and
+  are not affected.
+
 ## Automatic restart on crash
 
 Two layers, so the bridge comes back no matter how it runs:

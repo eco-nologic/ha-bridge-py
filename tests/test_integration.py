@@ -85,6 +85,8 @@ class TestHueServer(unittest.TestCase):
         store.bridge_store.lights.clear()
         store.bridge_store.groups.clear()
         store.bridge_store.scenes.clear()
+        # API-token auth: register the token these tests call the API with.
+        store.bridge_store.tokens["testuser"] = "test"
         store.bridge_store.add_light(
             Light(
                 id="1",
