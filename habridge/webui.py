@@ -346,10 +346,13 @@ function renderLights() {
     const dimmable = controls && !sensor && light.type !== "On/Off light";
     const color = controls && light.type === "Extended color light";
     const isDomo = light.modelid === "Domoticz";
+    // Domoticz index (from the domo-<idx> id), displayed next to the name.
+    const domoIdx = id.startsWith("domo-") ? id.slice(5) : "";
+    const idxTag = isDomo && domoIdx ? ` <span class="meta" title="Domoticz index">#${domoIdx}</span>` : "";
     const card = document.createElement("div");
     card.className = "card" + (hidden ? " hidden-light" : "");
     card.innerHTML =
-      `<h3 title="${light.name}">${light.name}</h3>` +
+      `<h3 title="${light.name}">${light.name}${idxTag}</h3>` +
       `<div class="meta" title="${light.type}">${light.type} &middot; ${isDomo ? "Domoticz" : "manual"}${hidden ? " &middot; hidden from Alexa" : ""}</div>` +
       // Row view keeps every column aligned: missing fields render as
       // empty placeholders (hidden in widget view via the .ph rule).
