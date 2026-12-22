@@ -56,6 +56,7 @@ class WebuiJsChunksTest(unittest.TestCase):
         for needle in (
             '$("#backup").addEventListener',
             '$("#restore").addEventListener',
+            '$("#upgrade").addEventListener',
             '$("#linkToggle").addEventListener',
             'data-panel="admin"',
             "setInterval(loadEvents, 5000)",

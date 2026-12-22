@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 
-from . import backup, hue
+from . import backup, hue, update
 from .domoticz import sync_devices, sync_scenes
 from .events import KIND_ALEXA, KIND_DOMOTICZ, KIND_INFO, events
 from .models import Scene
@@ -45,6 +45,7 @@ class ManagementHandler(RequestHandler):
         return {
             "name": bridge_store.bridge.get("name", "habridge-py"),
             "version": str(getattr(self.server, "version", "") or ""),
+            "product_version": update.local_version(),
             "username": bridge_store.username,
             "link": {
                 "open": link_left > 0,
@@ -140,6 +141,24 @@ class ManagementHandler(RequestHandler):
                 "error": None,
             },
         )
+
+    def _upgrade(self) -> None:
+        """Compare the installed version with the repo; update + restart.
+
+        The report (``ok``/``message``/``local``/``remote``/``updated``) goes
+        back to the web UI button; expected failures (the Pi often has no
+        internet route) are reported, not raised. On success the service
+        restarts a moment after the reply flushes, so the UI polls /status
+        until the bridge is back on the new code.
+        """
+        cfg = getattr(self.server, "update_cfg", None) or {}
+        report = update.perform_upgrade(
+            version_url=str(cfg.get("version_url") or update.VERSION_URL),
+            archive_url=str(cfg.get("archive_url") or update.ARCHIVE_URL),
+        )
+        events.emit(KIND_INFO, f"Upgrade: {report['message']}")
+        log.info("upgrade: %s", report["message"])
+        self._send(200, report)
 
     def _backup(self) -> None:
         """Create a state backup on disk and send it to the browser.

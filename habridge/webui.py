@@ -105,6 +105,7 @@ TOOLBAR = """<h1>ha-bridge-py <span id="ver" class="meta" style="font-size:0.5em
   <button id="logs">Logs</button>
   <button id="backup" title="Download a backup of all configuration">Backup</button>
   <button id="restore" title="Restore configuration from a backup file">Restore</button>
+  <button id="upgrade" title="Compare version.txt with the repo, update and restart if newer">Upgrade</button>
   <span id="msg"></span>
 </div>
 <input id="restore-file" type="file" accept=".json,application/json" hidden>
@@ -453,7 +454,10 @@ async function refresh() {
   const status = await api("/status");
   USER = status.username;
   lastStatus = status;
-  $("#ver").textContent = status.version ? "@" + status.version : "";
+  const ver = [];
+  if (status.product_version) ver.push("v" + status.product_version);
+  if (status.version) ver.push("@" + status.version);
+  $("#ver").textContent = ver.join(" ");
 
   // --- scenes ---
   const scenes = $("#scenes");
@@ -598,6 +602,29 @@ $("#pull").addEventListener("click", async () => {
       : `Done: ${r.added} new, ${r.total} total${r.saved ? ", saved to devices.json" : ""}.`;
   } catch (e) { $("#msg").textContent = "Pull failed: " + e.message; }
   refresh();
+});
+
+$("#upgrade").addEventListener("click", async () => {
+  const msg = $("#msg");
+  msg.textContent = "Checking for a new version…";
+  try {
+    const r = await api("/upgrade", { method: "POST" });
+    msg.textContent = r.message || (r.ok ? "Done." : "Upgrade failed.");
+    if (r.updated) {
+      // The service restarts a moment after the reply; poll until it is back.
+      msg.textContent += " Reconnecting…";
+      for (let i = 0; i < 30; i++) {
+        await new Promise((res) => setTimeout(res, 2000));
+        try {
+          const s = await api("/status");
+          msg.textContent = `Upgraded to v${s.product_version || "?"} — bridge is back.`;
+          refresh();
+          return;
+        } catch (e) { /* still restarting */ }
+      }
+      msg.textContent = "Restart not confirmed yet — refresh the page manually.";
+    }
+  } catch (e) { msg.textContent = "Upgrade failed: " + e.message; }
 });
 
 $("#domo-save").addEventListener("click", async () => {

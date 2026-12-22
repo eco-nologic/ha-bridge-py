@@ -276,6 +276,13 @@ class HueRequestHandler(ManagementHandler):
                 return
             self._pull()
             return
+        if path == "/upgrade":
+            if not self._require_auth():
+                return
+            if not self._require_password_changed():
+                return
+            self._upgrade()
+            return
         if path == "/logs/clear":
             if not self._require_auth():
                 return

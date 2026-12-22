@@ -17,6 +17,7 @@ Functions:
 """
 
 import argparse
+import json
 import logging
 import os
 import socket
@@ -348,6 +349,13 @@ def main(argv=None) -> int:
     httpd.admin_config_path = args.admin_config
     httpd.rules = rules
     httpd.version = _git_version()
+    # Optional "update" section in config.json: mirror URLs for the Upgrade
+    # button (the Pi LAN often has no internet route to GitHub).
+    try:
+        with open(args.config, "r", encoding="utf-8") as fh:
+            httpd.update_cfg = json.load(fh).get("update", {}) or {}
+    except (OSError, ValueError):
+        httpd.update_cfg = {}
     actual_port = httpd.server_address[1]
     location = f"http://{advertise_ip}:{actual_port}/description.xml"
     # Hue-style identity: the SSDP USN carries the Philips UDN UUID while

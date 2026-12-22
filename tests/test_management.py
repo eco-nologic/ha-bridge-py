@@ -255,6 +255,8 @@ class TestManagement(unittest.TestCase):
             self.assertIn("WWW-Authenticate", headers)
         status, _, _ = self._request("POST", "/pull", body={})
         self.assertEqual(status, 401)
+        status, _, _ = self._request("POST", "/upgrade", body={})
+        self.assertEqual(status, 401)
         status, _, _ = self._request("PUT", "/api/u/domoticz", body={"url": "http://x"})
         self.assertEqual(status, 401)
         status, _, _ = self._request("PUT", "/api/u/scenes/s1/state", body={})
@@ -279,6 +281,22 @@ class TestManagement(unittest.TestCase):
         status, payload, _ = self._request("GET", "/status", headers=basic_auth("admin", PW))
         self.assertEqual(status, 200)
         self.assertIn("lights", payload)
+
+    def test_upgrade_route_returns_report(self):
+        """POST /upgrade answers with the update report (perform_upgrade stubbed)."""
+        from habridge import update as update_mod
+        saved = update_mod.perform_upgrade
+        try:
+            update_mod.perform_upgrade = lambda **kwargs: {
+                "ok": True, "local": "1.0.0", "remote": "1.0.0",
+                "updated": False, "message": "already up to date (1.0.0)",
+            }
+            status, payload, _ = self._request("POST", "/upgrade", body={})
+            self.assertEqual(status, 200)
+            self.assertTrue(payload["ok"])
+            self.assertIn("up to date", payload["message"])
+        finally:
+            update_mod.perform_upgrade = saved
 
     def test_hue_api_stays_open_with_auth(self):
         """Alexa must never be blocked by the management login."""
