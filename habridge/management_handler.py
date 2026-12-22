@@ -24,7 +24,7 @@ from .events import KIND_ALEXA, KIND_DOMOTICZ, KIND_INFO, events
 from .models import Scene
 from .persistence import save_admin_config, save_domoticz_config
 from .request_handler import LINK_TIMEOUT_SECONDS, RequestHandler
-from .store import bridge_store, scene_for_light, sync_scene_lights
+from .store import bridge_store, scene_for_light, scene_light_id, sync_scene_lights
 
 log = logging.getLogger("habridge.management_handler")
 
@@ -42,6 +42,10 @@ class ManagementHandler(RequestHandler):
         cfg = getattr(self.server, "domoticz_cfg", None) or {}
         auth = getattr(self.server, "admin_auth", None) or {}
         link_left = max(0, int(getattr(self.server, "link_until", 0.0) - time.monotonic()))
+        # Scene mirrors are internal plumbing: the web UI presents scenes in
+        # the scenes section, and only the Hue API (Alexa) sees the switch
+        # devices they stand for.
+        mirrors = {scene_light_id(s.id) for s in bridge_store.scenes.values()}
         return {
             "name": bridge_store.bridge.get("name", "habridge-py"),
             "version": str(getattr(self.server, "version", "") or ""),
@@ -63,7 +67,11 @@ class ManagementHandler(RequestHandler):
                 "password_set": bool(auth.get("password")),
                 "must_change": bool(auth.get("must_change")),
             },
-            "lights": {lid: hue.admin_light_json(l) for lid, l in bridge_store.lights.items()},
+            "lights": {
+                lid: hue.admin_light_json(l)
+                for lid, l in bridge_store.lights.items()
+                if lid not in mirrors
+            },
             "groups": {
                 gid: {
                     "name": g.name,

@@ -35,6 +35,7 @@ Functions:
         test_scene_switch_appears_as_light_and_fires_scene: scenes exist as switches.
         test_native_scene_switch_applies_captured_states: native scene switches apply states.
         test_scene_switch_rename_mirrors_scene: renaming a scene switch renames the scene.
+        test_scene_switch_hidden_from_ui_status: /status hides mirrors, Hue API shows them.
         test_color_state_triggers_color_url: hue/sat state calls color URL.
         test_put_body_does_not_desync_keepalive: PUT body doesn't break keep-alive.
         test_domoticz_config_update_and_persist: Domoticz config update + save.
@@ -656,6 +657,24 @@ class TestHueServer(unittest.TestCase):
             self.assertEqual(lights["scene-9"]["name"], "Disco")
         finally:
             store.bridge_store.scenes.pop("domo-scene-9", None)
+            store.sync_scene_lights(store.bridge_store)
+
+    def test_scene_switch_hidden_from_ui_status(self):
+        """/status hides scene mirrors from the UI; the Hue API shows them."""
+        from habridge.models import Scene
+
+        store.bridge_store.scenes["domo-scene-7"] = Scene(
+            id="domo-scene-7", name="Cosy", command_url="http://x/y"
+        )
+        store.sync_scene_lights(store.bridge_store)
+        try:
+            _, status = self._request("GET", "/status")
+            self.assertNotIn("scene-7", status["lights"])
+            self.assertIn("domo-scene-7", status["scenes"])
+            _, lights = self._request("GET", "/api/testuser/lights")
+            self.assertIn("scene-7", lights)
+        finally:
+            store.bridge_store.scenes.pop("domo-scene-7", None)
             store.sync_scene_lights(store.bridge_store)
 
     def test_color_state_triggers_color_url(self):
