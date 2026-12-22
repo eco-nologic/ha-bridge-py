@@ -37,6 +37,10 @@ if [ -n "$1" ]; then
     [ -n "$SRC" ] || { echo "Tarball has no run.py" >&2; exit 1; }
   fi
   cp -a "$SRC"/. "$REPO"/
+  # cp -a "src/." also copies the temp dir's own metadata onto $REPO
+  # (root-owned, mode 700) — restore access for the pi user and the service.
+  chown pi:pi "$REPO" 2>/dev/null || true
+  chmod 755 "$REPO"
   echo "local $(date +%Y%m%d)" > "$VERSION_FILE"
   chmod 644 "$VERSION_FILE"
 else
@@ -56,6 +60,8 @@ else
   SRC=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -1)
   [ -n "$SRC" ] || { echo "Downloaded tarball unexpected" >&2; exit 1; }
   cp -a "$SRC"/. "$REPO"/
+  chown pi:pi "$REPO" 2>/dev/null || true
+  chmod 755 "$REPO"
   echo "$LATEST" > "$VERSION_FILE"
   chmod 644 "$VERSION_FILE"
 fi
