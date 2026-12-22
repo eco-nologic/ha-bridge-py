@@ -53,6 +53,7 @@ _DOMOTICZ_RE = re.compile(r"^/api/([^/]+)/domoticz$")
 _ADMIN_RE = re.compile(r"^/api/([^/]+)/admin$")
 _SCENE_CREATE_RE = re.compile(r"^/api/([^/]+)/scenes$")
 _SCENE_DELETE_RE = re.compile(r"^/api/([^/]+)/scenes/([^/]+)$")
+_SCENE_UPDATE_RE = re.compile(r"^/api/([^/]+)/scenes/([^/]+)$")
 _LINK_RE = re.compile(r"^/api/([^/]+)/link$")
 
 
@@ -88,6 +89,10 @@ class HueRequestHandler(ManagementHandler):
     def _visible_lights(self) -> dict:
         """Lights exposed to Alexa; hidden ones stay out of the Hue API."""
         return {lid: l for lid, l in bridge_store.lights.items() if l.exposed}
+
+    def _visible_scenes(self) -> dict:
+        """Scenes exposed to Alexa; hidden ones stay out of the Hue API."""
+        return {sid: s for sid, s in bridge_store.scenes.items() if s.exposed}
 
     # ---- routing -----------------------------------------------------------
     def do_GET(self):
@@ -145,7 +150,7 @@ class HueRequestHandler(ManagementHandler):
                 {
                     "lights": {lid: hue.light_json(l) for lid, l in self._visible_lights().items()},
                     "groups": {gid: hue.group_json(g) for gid, g in bridge_store.groups.items()},
-                    "scenes": {sid: hue.scene_json(s) for sid, s in bridge_store.scenes.items()},
+                    "scenes": {sid: hue.scene_json(s) for sid, s in self._visible_scenes().items()},
                     "config": hue.config_json(bridge_store.bridge),
                 },
             )
@@ -197,13 +202,13 @@ class HueRequestHandler(ManagementHandler):
             return
 
         if sub == "/scenes":
-            self._send(200, {sid: hue.scene_json(s) for sid, s in bridge_store.scenes.items()})
+            self._send(200, {sid: hue.scene_json(s) for sid, s in self._visible_scenes().items()})
             return
 
         match = _SCENE_SUB_RE.match(sub)
         if match:
             scene = bridge_store.scenes.get(match.group(1))
-            if scene:
+            if scene and scene.exposed:
                 self._send(200, hue.scene_json(scene))
             else:
                 self._send(404, {"error": f"scene {match.group(1)} not found"})
@@ -339,6 +344,12 @@ class HueRequestHandler(ManagementHandler):
                 return
             self._activate_scene(match.group(2))
             return
+        match = _SCENE_UPDATE_RE.match(path)
+        if match:
+            if not self._require_auth():
+                return
+            self._update_scene(match.group(2), body)
+            return
         if _DOMOTICZ_RE.match(path):
             if not self._require_auth():
                 return
@@ -395,6 +406,32 @@ class HueRequestHandler(ManagementHandler):
 
         self._save_devices()
         log.info("light %s updated (%s)", light_id, "exposed" if "exposed" in body else "renamed")
+        self._send(200, payload)
+
+    def _update_scene(self, scene_id: str, body: dict) -> None:
+        """Toggle Alexa exposure of a scene (management action).
+
+        Hidden scenes stay out of the Hue API listings — like hidden lights —
+        but the web UI keeps showing them and activation still works. The
+        flag persists to scenes.json when a path is configured.
+        """
+        with bridge_store.lock:
+            scene = bridge_store.scenes.get(scene_id)
+            if scene is None:
+                self._send(404, {"error": f"scene {scene_id} not found"})
+                return
+            if "exposed" not in body:
+                self._send(400, {"error": "nothing to update (send exposed)"})
+                return
+            scene.exposed = bool(body.get("exposed"))
+            payload = {
+                "success": {f"/scenes/{scene_id}": {"exposed": scene.exposed}},
+                "id": scene.id,
+                "name": scene.name,
+                "exposed": scene.exposed,
+            }
+        self._save_scenes()
+        log.info("scene %s updated (exposed=%s)", scene_id, scene.exposed)
         self._send(200, payload)
 
     def _set_state(self, light_id: str, body: dict) -> None:

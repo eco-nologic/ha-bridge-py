@@ -448,6 +448,75 @@ class TestHueServer(unittest.TestCase):
             server_module.fire_url = original
             store.bridge_store.scenes.pop("domo-scene-5", None)
 
+    def test_scene_expose_toggles_hue_api_visibility(self):
+        """Hidden scenes leave the Hue API listings, like hidden lights."""
+        from habridge.models import Scene
+
+        store.bridge_store.scenes["domo-scene-5"] = Scene(
+            id="domo-scene-5", name="ambiance cinema",
+            command_url="http://domoticz.local:8080/json.htm"
+                        "?type=command&param=switchscene&idx=5&switchcmd=On",
+        )
+        try:
+            # Visible by default (listings + root payload).
+            _, scenes = self._request("GET", "/api/testuser/scenes")
+            self.assertIn("domo-scene-5", scenes)
+            _, root = self._request("GET", "/api/testuser")
+            self.assertIn("domo-scene-5", root.get("scenes", {}))
+
+            # Management update flips the flag and persists it.
+            status, payload = self._request(
+                "PUT", "/api/testuser/scenes/domo-scene-5", {"exposed": False}
+            )
+            self.assertEqual(status, 200)
+            self.assertFalse(payload["exposed"])
+            self.assertFalse(store.bridge_store.scenes["domo-scene-5"].exposed)
+
+            # Now hidden everywhere the Hue API lists things.
+            _, scenes = self._request("GET", "/api/testuser/scenes")
+            self.assertNotIn("domo-scene-5", scenes)
+            _, root = self._request("GET", "/api/testuser")
+            self.assertNotIn("domo-scene-5", root.get("scenes", {}))
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._request("GET", "/api/testuser/scenes/domo-scene-5")
+            self.assertEqual(ctx.exception.code, 404)
+
+            # Re-exposed: back in the listings.
+            status, payload = self._request(
+                "PUT", "/api/testuser/scenes/domo-scene-5", {"exposed": True}
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(payload["exposed"])
+            _, scenes = self._request("GET", "/api/testuser/scenes")
+            self.assertIn("domo-scene-5", scenes)
+        finally:
+            store.bridge_store.scenes.pop("domo-scene-5", None)
+
+    def test_hidden_scene_stays_activatable(self):
+        """Exposure hides scenes from listings; activation still works."""
+        from habridge.models import Scene
+
+        import habridge.server as server_module
+
+        fired = []
+        original = server_module.fire_url
+        server_module.fire_url = lambda url, headers=None: fired.append(url)
+        store.bridge_store.scenes["domo-scene-5"] = Scene(
+            id="domo-scene-5",
+            name="ambiance cinema",
+            exposed=False,
+            command_url="http://domoticz.local:8080/json.htm"
+                        "?type=command&param=switchscene&idx=5&switchcmd=On",
+        )
+        try:
+            status, _ = self._request("PUT", "/api/testuser/scenes/domo-scene-5/state", {})
+            self.assertEqual(status, 200)
+            self.assertEqual(len(fired), 1)
+            self.assertIn("switchscene", fired[0])
+        finally:
+            server_module.fire_url = original
+            store.bridge_store.scenes.pop("domo-scene-5", None)
+
     def test_color_state_triggers_color_url(self):
         """Hue/sat updates substitute values into the light's color URL."""
         light = store.bridge_store.lights["1"]

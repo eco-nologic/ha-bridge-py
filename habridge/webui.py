@@ -59,7 +59,7 @@ CSS = """  body{font-family:system-ui,sans-serif;background:#111827;color:#e5e7e
   .card{background:#1f2937;border-radius:12px;padding:16px}
   .card[hidden]{display:none}
   .card h3{margin:0 0 4px;font-size:1rem}
-  .card.hidden-light{opacity:.45}
+  .card.hidden-light,.chip.hidden-light{opacity:.45}
   .meta{color:#9ca3af;font-size:.8rem;margin-bottom:10px}
   .srcname{margin-bottom:6px;word-break:break-all}
   .row{display:flex;gap:8px;align-items:center;margin-top:10px}
@@ -462,8 +462,9 @@ async function refresh() {
   if (!sceneIds.length) scenes.innerHTML = '<span class="meta">No scenes yet — set your lights, then “Save scene”.</span>';
   for (const [sid, scene] of Object.entries(status.scenes || {})) {
     const chip = document.createElement("span");
-    chip.className = "chip";
+    chip.className = "chip" + (scene.exposed === false ? " hidden-light" : "");
     chip.innerHTML = `${scene.name} ` +
+      `<label class="expose" title="Expose to Alexa"><input type="checkbox" data-id="${sid}" class="scene-expose" ${scene.exposed === false ? "" : "checked"}>Expose to Alexa</label>` +
       `<button class="small" data-act="run" data-id="${sid}">&#9654;</button>` +
       `<button class="small danger" data-act="del" data-id="${sid}">&#10005;</button>`;
     scenes.appendChild(chip);
@@ -474,6 +475,14 @@ async function refresh() {
         if (btn.dataset.act === "run") await put(`/api/${USER}/scenes/${btn.dataset.id}/state`, {});
         else await api(`/api/${USER}/scenes/${btn.dataset.id}`, { method: "DELETE" });
       } catch (e) { $("#msg").textContent = "Scene action failed: " + e.message; }
+      refresh();
+    });
+  });
+  scenes.querySelectorAll("input.scene-expose").forEach((chk) => {
+    chk.addEventListener("change", async () => {
+      try {
+        await put(`/api/${USER}/scenes/${chk.dataset.id}`, { exposed: chk.checked });
+      } catch (e) { $("#msg").textContent = "Expose change failed: " + e.message; }
       refresh();
     });
   });

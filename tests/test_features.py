@@ -258,6 +258,21 @@ class TestScenePersistence(unittest.TestCase):
         self.assertEqual(loaded[0].name, "Welcome")
         self.assertEqual(loaded[0].states["1"]["hue"], 100)
 
+    def test_roundtrip_exposed(self):
+        """The Alexa-exposure flag survives a save/load cycle."""
+        store.bridge_store.scenes.clear()
+        store.bridge_store.scenes["s1"] = Scene(id="s1", name="Shown")
+        store.bridge_store.scenes["s2"] = Scene(id="s2", name="Hidden", exposed=False)
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "scenes.json")
+            save_scenes(path, store.bridge_store)
+            loaded = load_scenes(path)
+
+        store.bridge_store.scenes.clear()
+        by_id = {s.id: s for s in loaded}
+        self.assertTrue(by_id["s1"].exposed)  # the default keeps scenes visible
+        self.assertFalse(by_id["s2"].exposed)
+
     def test_load_missing_returns_empty(self):
         """A missing file loads as an empty list."""
         self.assertEqual(load_scenes("no/such/file.json"), [])

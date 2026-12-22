@@ -98,3 +98,6 @@ class Scene:
     # which apply their captured states light-by-light instead.
     command_url: str = ""
     command_headers: dict = field(default_factory=dict)
+    # Alexa visibility, like Light.exposed: False keeps the scene out of the
+    # Hue API listings; the web UI still sees it and activation still works.
+    exposed: bool = True
