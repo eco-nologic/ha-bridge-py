@@ -168,13 +168,15 @@ GROUPS = """
 <div id="groups" class="grid"></div>
 """
 
-# Devices section: expose filter + widgets/rows display buttons, and the grid container.
+# Devices section: expose filter, name/domoticz search and widgets/rows
+# display buttons, plus the grid container.
 DEVICES = """
 <h2>Devices</h2>
 <div class="toolbar" style="margin-bottom:12px">
   <button class="small" data-filter="all">All</button>
   <button class="small active" data-filter="exposed">Expose</button>
   <button class="small" data-filter="hidden">Not expose</button>
+  <input id="dev-search" type="search" placeholder="name, Domoticz name or index…" style="margin-left:10px;max-width:230px" title="Matches the Alexa name, the Domoticz name or the Domoticz index (OR)">
   <span class="meta" style="margin:0 0 0 10px">Display:</span>
   <button class="small active" data-view="cards" title="Display lights as widgets">Widgets</button>
   <button class="small" data-view="rows" title="Display lights as rows">Rows</button>
@@ -215,6 +217,7 @@ let authFilled = false;
 let logTimer = null;
 let lastStatus = null;      // last /status payload (re-render lights without refetching)
 let exposeFilter = "exposed"; // default view: only devices exposed to Alexa
+let devSearch = "";          // search: Alexa name OR Domoticz name OR Domoticz idx
 let viewRows = false;       // false = widgets, true = rows
 let linkOpen = false;       // Alexa link window state (server-enforced)
 let linkSecondsLeft = 0;    // countdown, purely cosmetic
@@ -328,6 +331,15 @@ function renderLights() {
     const hidden = light.exposed === false;
     if (exposeFilter === "exposed" && hidden) continue;
     if (exposeFilter === "hidden" && !hidden) continue;
+    // Search: one query matched against Alexa name OR Domoticz name OR
+    // Domoticz index OR device id — any hit keeps the row (OR semantics).
+    if (devSearch) {
+      const q = devSearch.toLowerCase();
+      const domoIdx = id.startsWith("domo-") ? id.slice(5) : "";
+      const haystack = [light.name, light.source_name || "", domoIdx, id]
+        .join(" ").toLowerCase();
+      if (!haystack.includes(q)) continue;
+    }
     shown++;
     const sensor = light.type === "Sensor";
     const controls = !hidden;  // not-exposed devices show no widget, only rename/expose
@@ -419,6 +431,12 @@ document.querySelectorAll("[data-view]").forEach((btn) => {
     $("#grid").classList.toggle("rows", viewRows);
     document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("active", b === btn));
   });
+});
+
+// Search box: filters live as you type (name OR Domoticz name OR idx).
+$("#dev-search").addEventListener("input", () => {
+  devSearch = $("#dev-search").value.trim();
+  renderLights();
 });
 """
 
