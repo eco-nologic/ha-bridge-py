@@ -139,10 +139,15 @@ def _des_block(key: bytes, block: bytes, decrypt: bool) -> bytes:
 
 
 def _pbe_key_iv(password: bytes, salt: bytes, iterations: int):
-    """PBES1 key/IV derivation: the MD5 chain used by PBEWithMD5AndDES."""
+    """Key/IV derivation of Java's PBEWithMD5AndDES.
+
+    The JDK scheme (not standard PKCS#5 PBES1): A = MD5(password || salt),
+    then A = MD5(A) repeated until ``iterations`` hashes have been applied;
+    key = A[:8], IV = A[8:16].
+    """
     digest = hashlib.md5(password + salt).digest()
     for _ in range(iterations - 1):
-        digest = hashlib.md5(password + digest + salt).digest()
+        digest = hashlib.md5(digest).digest()
     return digest[:8], digest[8:16]
 
 
