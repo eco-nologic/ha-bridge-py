@@ -1,36 +1,65 @@
 #!/bin/bash
-# Update ha-bridge-py in place on the Pi: download the latest main tarball
-# from GitHub, overlay the code, restart the service, health-check.
+# Update ha-bridge-py in place on the Pi, then restart and health-check.
+#
+# Two modes:
+#   sudo bash deploy/update.sh              # pull latest main from GitHub
+#   sudo bash deploy/update.sh update.tar   # apply a locally uploaded tarball
+#
+# The tarball mode exists because some LANs cannot reach github.com at all;
+# upload a fresh archive from the dev machine instead:
+#   git archive --format=tar -o update.tar HEAD        (on the dev machine)
+#   pscp update.tar pi@<pi>:/home/pi/update.tar
+#   sudo bash /home/pi/ha-bridge-py/deploy/update.sh /home/pi/update.tar
 #
 # No git and no apt required (the Pi 1 is ARMv6: Debian armhf packages do
 # not run on it). Runtime state — config.json, devices.json, admin.json,
 # domoticz.json, tokens.json, scenes.json — is never in the archive and is
 # never touched.
-#
-# Run as root:  sudo bash /home/pi/ha-bridge-py/deploy/update.sh
 set -e
 REPO=/home/pi/ha-bridge-py
 API=https://api.github.com/repos/eco-nologic/ha-bridge-py/commits/main
-TARBALL=https://codeload.github.com/eco-nologic/ha-bridge-py/tar.gz/refs/heads/main
+TARBALL_URL=https://codeload.github.com/eco-nologic/ha-bridge-py/tar.gz/refs/heads/main
 VERSION_FILE="$REPO/.deploy-version"
 
 CURRENT=$(cat "$VERSION_FILE" 2>/dev/null || echo "")
-LATEST=$(curl -fsSL -m 20 "$API" | grep -o '"sha": *"[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{7,\}' || true)
-
-if [ -n "$LATEST" ] && [ "$LATEST" = "$CURRENT" ]; then
-  echo "Already up to date ($CURRENT)"
-  exit 0
-fi
-
-echo "Updating ${CURRENT:-unknown} -> ${LATEST:-latest}"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
-curl -fsSL -m 120 "$TARBALL" | tar -xz -C "$TMP"
-cp -a "$TMP"/ha-bridge-py-*/. "$REPO"/
-[ -n "$LATEST" ] && echo "$LATEST" > "$VERSION_FILE"
+
+if [ -n "$1" ]; then
+  # --- local tarball mode ---
+  [ -f "$1" ] || { echo "No such file: $1" >&2; exit 1; }
+  echo "Applying local tarball $1 (current: ${CURRENT:-unknown})"
+  tar -xf "$1" -C "$TMP"
+  if [ -f "$TMP/run.py" ]; then
+    SRC="$TMP"
+  else
+    SRC=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -1)
+    [ -n "$SRC" ] || { echo "Tarball has no run.py" >&2; exit 1; }
+  fi
+  cp -a "$SRC"/. "$REPO"/
+  echo "local:$(basename "$1")" > "$VERSION_FILE"
+else
+  # --- GitHub mode ---
+  LATEST=$(curl -fsSL -m 20 "$API" | grep -o '"sha": *"[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{7,\}' || true)
+  if [ -z "$LATEST" ]; then
+    echo "GitHub API unreachable from this machine." >&2
+    echo "Use tarball mode instead (see header of this script)." >&2
+    exit 1
+  fi
+  if [ "$LATEST" = "$CURRENT" ]; then
+    echo "Already up to date ($CURRENT)"
+    exit 0
+  fi
+  echo "Updating ${CURRENT:-unknown} -> $LATEST"
+  curl -fsSL -m 120 "$TARBALL_URL" | tar -xz -C "$TMP"
+  SRC=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -1)
+  [ -n "$SRC" ] || { echo "Downloaded tarball unexpected" >&2; exit 1; }
+  cp -a "$SRC"/. "$REPO"/
+  echo "$LATEST" > "$VERSION_FILE"
+fi
 
 systemctl restart habridge-py.service
 sleep 3
 echo "service: $(systemctl is-active habridge-py.service)"
 curl -s -m 5 http://127.0.0.1/description.xml | grep -o "serialNumber>[^<]*" | head -1
-echo "UPDATE_DONE ${CURRENT:-unknown} -> ${LATEST:-latest}"
+echo "UPDATE_DONE ${CURRENT:-unknown} -> $(cat "$VERSION_FILE")"

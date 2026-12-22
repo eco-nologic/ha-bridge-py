@@ -133,7 +133,9 @@ def _join_multicast(sock: socket.socket) -> None:
         if not address:
             continue
         try:
-            mreq = struct.pack("4sl", socket.inet_aton(SSDP_MULTICAST_ADDR),
+            # ip_mreq is two raw in_addr values (network byte order); pack
+            # both as bytes so the layout is endian-safe.
+            mreq = struct.pack("4s4s", socket.inet_aton(SSDP_MULTICAST_ADDR),
                                socket.inet_aton(address))
             sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
             joined = True
@@ -170,7 +172,12 @@ class SSDPResponder(threading.Thread):
         except OSError:
             pass
         sock.bind(("", self.bind_port))
-        _join_multicast(sock)
+        try:
+            _join_multicast(sock)
+        except OSError as exc:
+            # Without a group join we still answer unicast M-SEARCH probes
+            # aimed at our IP, so keep serving instead of killing the thread.
+            log.warning("multicast join failed (%s); unicast probes only", exc)
         # 1s timeout so run() re-checks the stop flag regularly.
         sock.settimeout(1.0)
         self._sock = sock
