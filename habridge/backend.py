@@ -4,6 +4,12 @@
 any) should be called; ``fire`` performs the HTTP call. Splitting them lets
 callers (state PUTs, group actions, scene activation, rules) batch state
 changes under the store lock and fire the network calls afterwards.
+
+Functions:
+    _request: Perform one backend HTTP call; report failures via alerts.
+    substitute: Replace ``{placeholders}`` in a URL with state values.
+    apply_changes: Apply state changes and pick the backend URL to fire.
+    fire: Perform the HTTP call chosen by :func:`apply_changes`.
 """
 
 import logging
@@ -15,6 +21,7 @@ log = logging.getLogger("habridge.backend")
 
 
 def _request(url: str, method: str, headers: dict, body: str, timeout: float = 5.0):
+    """Issue one backend HTTP request; return the status code, or None on failure."""
     if not url:
         return None
     data = body.encode("utf-8") if body else None
@@ -71,6 +78,7 @@ def apply_changes(light, changes: dict):
         except (TypeError, ValueError):
             pass
 
+    # Color fields share one clamp-and-apply path; ct is capped at 500 mireds.
     for key, high in (("hue", 65535), ("sat", 254), ("ct", 500)):
         if key not in changes:
             continue
@@ -83,6 +91,7 @@ def apply_changes(light, changes: dict):
         color_changed = True
 
     if color_changed and light.color_url:
+        # Pure color-temperature changes use "ct" mode; anything with hue is "hs".
         light.state.colormode = "ct" if ("ct" in changes and "hue" not in changes) else "hs"
         return success, substitute(light.color_url, light.state)
 

@@ -8,6 +8,11 @@ SD-card friendly flow:
 
 Logs stay in memory (a bounded ring buffer viewable in the web UI) so nothing
 is written to the SD card just for logging.
+
+Functions:
+    _detect_ip: Best-effort local LAN IP via a UDP "connect" trick.
+    main: Parse CLI args, load config/cache, pull Domoticz once, serve the bridge.
+    _supervised: Crash-restart wrapper around main() with exponential backoff.
 """
 
 import argparse
@@ -25,8 +30,11 @@ from habridge.ssdp import SSDPResponder
 
 
 def _detect_ip() -> str:
+    """Return the primary local IPv4 address, or 127.0.0.1 as a fallback."""
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        # connect() on a UDP socket sends nothing; it just makes the OS pick
+        # the outbound interface so getsockname() reveals the local IP.
         sock.connect(("8.8.8.8", 80))
         ip = sock.getsockname()[0]
         sock.close()
@@ -36,6 +44,7 @@ def _detect_ip() -> str:
 
 
 def main(argv=None) -> int:
+    """Run one full bridge lifetime: load config, sync Domoticz, serve HTTP."""
     parser = argparse.ArgumentParser(description="ha-bridge-py: Hue-emulating Alexa bridge")
     parser.add_argument("--config", default="config.json", help="Path to JSON config")
     parser.add_argument("--host", default="0.0.0.0", help="Bind address for the HTTP server")

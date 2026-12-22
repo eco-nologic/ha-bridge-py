@@ -4,6 +4,20 @@ The pure helpers (parse_headers, matches_search, build_response,
 build_alive_notification) are unit-testable without touching a network. When a
 matching M-SEARCH arrives we also push a throttled event to the in-memory feed
 so the web UI can show that a device (typically an Echo) is discovering us.
+
+Functions:
+    parse_headers: Parse an SSDP text message into a lowercase-key dict.
+    matches_search: True if an ST target is one we answer.
+    build_response: Build the 200 OK reply bytes for an M-SEARCH.
+    build_alive_notification: Build an ssdp:alive NOTIFY bytes payload.
+    SSDPResponder: Thread listening for M-SEARCH probes and announcing us.
+        __init__: Store config and set up throttle/stop state.
+        start_socket: Create and bind the multicast UDP socket.
+        run: Thread body: announce, then answer probes until stopped.
+        _handle: Decode, match and reply to one datagram.
+        _note_discovery: Emit a throttled discovery event per source IP.
+        announce: Send one ssdp:alive multicast notification.
+        stop: Signal the run loop to exit.
 """
 
 import logging
@@ -31,7 +45,9 @@ SEARCH_TARGETS = {
 
 
 def parse_headers(message: str) -> dict:
+    """Parse an SSDP/HTTP-style message into a lowercase-key header dict."""
     headers = {}
+    # Skip the request line (first segment) and blank/malformed lines.
     for line in message.split("\r\n")[1:]:
         if not line or ":" not in line:
             continue
@@ -41,10 +57,13 @@ def parse_headers(message: str) -> dict:
 
 
 def matches_search(st: str) -> bool:
+    """Return True if the ST search target is one we answer."""
+    # Strip optional quotes and case before the lookup.
     return st.strip().strip('"').lower() in SEARCH_TARGETS
 
 
 def build_response(location: str, usn: str, st: str = "urn:schemas-upnp-org:device:basic:1") -> bytes:
+    """Build the raw bytes of a unicast 200 OK M-SEARCH response."""
     return (
         "HTTP/1.1 200 OK\r\n"
         "CACHE-CONTROL: max-age=1800\r\n"
@@ -58,6 +77,7 @@ def build_response(location: str, usn: str, st: str = "urn:schemas-upnp-org:devi
 
 
 def build_alive_notification(location: str, usn: str) -> bytes:
+    """Build the raw bytes of an ssdp:alive multicast notification."""
     return (
         "NOTIFY * HTTP/1.1\r\n"
         f"HOST: {SSDP_MULTICAST_ADDR}:{SSDP_PORT}\r\n"
@@ -76,6 +96,7 @@ class SSDPResponder(threading.Thread):
 
     def __init__(self, location: str, usn: str, bind_port: int = SSDP_PORT,
                  announce_interval: int = 60, discovery_throttle: int = 60):
+        """Store responder config and initialise throttle/stop state."""
         super().__init__(daemon=True)
         self.location = location
         self.usn = usn
@@ -89,6 +110,7 @@ class SSDPResponder(threading.Thread):
         self._sock = None
 
     def start_socket(self) -> None:
+        """Create, bind and join the SSDP multicast UDP socket."""
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
@@ -96,12 +118,16 @@ class SSDPResponder(threading.Thread):
         except OSError:
             pass
         sock.bind(("", self.bind_port))
+        # Join the SSDP multicast group on all interfaces ("4sl" = 4-byte
+        # address + scope; INADDR_ANY means every local interface).
         mreq = struct.pack("4sl", socket.inet_aton(SSDP_MULTICAST_ADDR), socket.INADDR_ANY)
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        # 1s timeout so run() re-checks the stop flag regularly.
         sock.settimeout(1.0)
         self._sock = sock
 
     def run(self) -> None:
+        """Thread body: announce once, then answer probes until stopped."""
         try:
             self.start_socket()
         except OSError as exc:
@@ -124,6 +150,7 @@ class SSDPResponder(threading.Thread):
             pass
 
     def _handle(self, data: bytes, addr) -> None:
+        """Decode one datagram; reply if it is a matching M-SEARCH."""
         try:
             message = data.decode("utf-8", errors="replace")
         except Exception:  # noqa: BLE001
@@ -157,6 +184,7 @@ class SSDPResponder(threading.Thread):
         events.emit(KIND_DISCOVERY, f"Discovery probe from {ip}")
 
     def announce(self) -> None:
+        """Send one ssdp:alive notification to the multicast group."""
         if not self._sock:
             return
         try:
@@ -165,4 +193,5 @@ class SSDPResponder(threading.Thread):
             pass
 
     def stop(self) -> None:
+        """Signal the run loop to exit and close the socket."""
         self._stop.set()

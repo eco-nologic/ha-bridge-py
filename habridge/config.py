@@ -1,4 +1,8 @@
-"""Load a JSON config file into bridge metadata, lights, groups and rules."""
+"""Load a JSON config file into bridge metadata, lights, groups and rules.
+
+Functions:
+    load_config: Parse a JSON config file into bridge/lights/domoticz/groups/rules.
+"""
 
 import json
 from typing import Dict, List, Tuple
@@ -24,12 +28,14 @@ def load_config(path: str) -> Tuple[Dict[str, object], List[Light], Dict[str, ob
     with open(path, "r", encoding="utf-8") as fh:
         raw = json.load(fh)
 
+    # Start from built-in defaults, then overlay whatever the file provides.
     bridge = dict(DEFAULT_BRIDGE)
     bridge.update(raw.get("bridge", {}))
     domoticz = raw.get("domoticz", {}) or {}
 
     lights: List[Light] = []
     for index, entry in enumerate(raw.get("lights", []), start=1):
+        # Missing ids fall back to the 1-based position in the list.
         light_id = str(entry.get("id", index))
         state = LightState(
             on=bool(entry.get("on", False)),
@@ -56,6 +62,7 @@ def load_config(path: str) -> Tuple[Dict[str, object], List[Light], Dict[str, ob
 
     groups: List[Group] = []
     for index, entry in enumerate(raw.get("groups", []), start=1):
+        # Group ids fall back to "group-N"; member ids are normalised to str.
         group_id = str(entry.get("id", f"group-{index}"))
         groups.append(
             Group(

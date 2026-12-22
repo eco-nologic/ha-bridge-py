@@ -1,4 +1,37 @@
-"""Tests for Domoticz discovery mapping (no network required)."""
+"""Tests for Domoticz discovery mapping (no network required).
+
+Covers legacy and Domoticz 2025.1+ device formats mapped to bridge Light
+objects, credential handling, URL template substitution, sync_devices
+store updates and readable fetch-error reasons; all network access is
+monkeypatched away.
+
+Functions:
+    TestDeviceMapping: legacy-format devices -> Light mapping and auth.
+        test_switch_urls: On/Off device gets switchlight on/off URLs.
+        test_dimmer_mapping: dimmer maps to Dimmable with Level -> bri.
+        test_auth_credentials_in_basic_header: credentials become a Basic header.
+        test_no_credentials_no_header: no auth header without credentials.
+    TestSubstitute: backend.substitute placeholder rendering.
+        test_bri_and_pct: {bri} and {bri_pct} render correctly.
+    TestSync: sync_devices against a fake fetcher.
+        setUp: install fake fetcher, clear the store.
+        tearDown: restore the real fetch_light_devices.
+        test_sync_adds_only_lights: only lights added; re-sync keeps state.
+        test_sync_reports_fetch_error: fetch failure reason surfaces.
+    TestFetchErrorReasons: _fetch_raw_devices / _describe_exc error text.
+        test_connection_refused_reason: refused connection gets a reason.
+        test_describe_http_error: HTTP error mentions its status code.
+        test_describe_timeout: timeout says "timed out".
+    TestNewApiFormat: Domoticz 2025.1+ records (Status, Light/Switch).
+        test_new_format_dimmer_mapping: Status + Level map to on/bri.
+        test_new_format_switch_state_off: Status Off maps to off.
+        test_filter_keeps_light_family_including_sensors: whole family kept.
+        test_sensor_not_exposed_to_alexa_by_default: sensors hidden.
+        test_switches_exposed_by_default: switchables exposed.
+        test_status_field_wins_over_on_field: Status beats stale On.
+        test_legacy_on_field_still_honored: old On field still works.
+        test_capitalized_name_field: capitalized "Name" accepted.
+"""
 
 import os
 import sys
@@ -32,7 +65,10 @@ NON_LIGHT_DEVICE = {"idx": 99, "name": "Weather", "Type": "Temperature"}
 
 
 class TestDeviceMapping(unittest.TestCase):
+    """Legacy-format Domoticz devices map to bridge Light objects."""
+
     def test_switch_urls(self):
+        """On/Off device gets switchlight on/off URLs."""
         light = device_to_light(SWITCH_DEVICE, "http://domoticz.local:8080")
         self.assertEqual(light.id, "domo-12")
         self.assertEqual(light.name, "Garden Plug")
@@ -49,6 +85,7 @@ class TestDeviceMapping(unittest.TestCase):
         self.assertEqual(off_query["switchcmd"], ["Off"])
 
     def test_dimmer_mapping(self):
+        """Dimmer device maps to Dimmable light with Level -> bri."""
         light = device_to_light(DIMMER_DEVICE, "http://domoticz.local:8080")
         self.assertEqual(light.light_type, "Dimmable light")
         self.assertTrue(light.state.on)
@@ -59,6 +96,7 @@ class TestDeviceMapping(unittest.TestCase):
         self.assertEqual(dim_query["level"], ["{bri_pct}"])
 
     def test_auth_credentials_in_basic_header(self):
+        """Credentials become a Basic auth header, not URL parameters."""
         import base64
 
         light = device_to_light(SWITCH_DEVICE, "http://domoticz.local:8080", "user", "secret")
@@ -70,19 +108,26 @@ class TestDeviceMapping(unittest.TestCase):
         self.assertNotIn("password", query)
 
     def test_no_credentials_no_header(self):
+        """No Authorization header when no credentials are given."""
         light = device_to_light(SWITCH_DEVICE, "http://domoticz.local:8080")
         self.assertEqual(light.headers, {})
 
 
 class TestSubstitute(unittest.TestCase):
+    """backend.substitute renders brightness placeholders."""
+
     def test_bri_and_pct(self):
+        """{bri} and {bri_pct} substitute correctly."""
         state = LightState(bri=127)
         url = backend.substitute("http://x/set/{bri}/{bri_pct}", state)
         self.assertEqual(url, "http://x/set/127/50")
 
 
 class TestSync(unittest.TestCase):
+    """sync_devices adds lights to the store via a fake fetcher."""
+
     def setUp(self):
+        """Install the fake fetcher and start from an empty store."""
         store.bridge_store.lights.clear()
 
         class FakeDomoticz:
@@ -97,9 +142,11 @@ class TestSync(unittest.TestCase):
         self._module = domoticz_module
 
     def tearDown(self):
+        """Restore the real fetch_light_devices."""
         self._module.fetch_light_devices = self._original
 
     def test_sync_adds_only_lights(self):
+        """Only Light-type devices are added; re-sync preserves state."""
         added, error = sync_devices(store.bridge_store, "http://domoticz.local:8080")
         self.assertIsNone(error)
         self.assertEqual(added, 2)
@@ -131,11 +178,13 @@ class TestFetchErrorReasons(unittest.TestCase):
     """_fetch_raw_devices must explain *why* Domoticz is unreachable."""
 
     def test_connection_refused_reason(self):
+        """URLError('Connection refused') is explained in the error string."""
         import urllib.error
 
         import habridge.domoticz as dom
 
         def boom(req, timeout=None):
+            # Stand in for urlopen refusing the connection.
             raise urllib.error.URLError("Connection refused")
 
         original = dom.urllib.request.urlopen
@@ -149,6 +198,7 @@ class TestFetchErrorReasons(unittest.TestCase):
         self.assertIn("Connection refused", error)
 
     def test_describe_http_error(self):
+        """HTTP errors mention their status code."""
         import urllib.error
 
         from habridge.domoticz import _describe_exc
@@ -157,6 +207,7 @@ class TestFetchErrorReasons(unittest.TestCase):
         self.assertIn("404", _describe_exc(exc))
 
     def test_describe_timeout(self):
+        """Timeout exceptions are described as 'timed out'."""
         from habridge.domoticz import _describe_exc
 
         self.assertIn("timed out", _describe_exc(TimeoutError()))
@@ -198,12 +249,14 @@ class TestNewApiFormat(unittest.TestCase):
     }
 
     def test_new_format_dimmer_mapping(self):
+        """New-format dimmer: Status On, Level 50 -> bri 127."""
         light = device_to_light(self.NEW_DIMMER, "http://domoticz.local:8080")
         self.assertTrue(light.state.on)
         self.assertEqual(light.state.bri, 127)  # 50% of 254
         self.assertEqual(light.light_type, "Dimmable light")
 
     def test_new_format_switch_state_off(self):
+        """New-format switch honours Status Off."""
         light = device_to_light(self.NEW_SWITCH, "http://domoticz.local:8080")
         self.assertFalse(light.state.on)
         self.assertEqual(light.light_type, "On/Off light")
@@ -217,24 +270,28 @@ class TestNewApiFormat(unittest.TestCase):
         self.assertEqual([d["idx"] for d in kept], [7, 1, 4, 502])
 
     def test_sensor_not_exposed_to_alexa_by_default(self):
+        """Selector/contact devices map to hidden Sensor type."""
         for sensor in (self.SELECTOR, self.DOOR_CONTACT):
             light = device_to_light(sensor, "http://domoticz.local:8080")
             self.assertEqual(light.light_type, "Sensor")
             self.assertFalse(light.exposed)
 
     def test_switches_exposed_by_default(self):
+        """Switchable devices stay exposed to Alexa."""
         for switchable in (self.NEW_DIMMER, self.NEW_SWITCH):
             light = device_to_light(switchable, "http://domoticz.local:8080")
             self.assertTrue(light.exposed)
             self.assertNotEqual(light.light_type, "Sensor")
 
     def test_status_field_wins_over_on_field(self):
+        """Status beats a stale On field."""
         device = dict(self.NEW_SWITCH)
         device["On"] = "On"  # stale field must not override Status
         light = device_to_light(device, "http://domoticz.local:8080")
         self.assertFalse(light.state.on)
 
     def test_legacy_on_field_still_honored(self):
+        """Old-style records still use the On field."""
         light = device_to_light(SWITCH_DEVICE, "http://domoticz.local:8080")
         self.assertFalse(light.state.on)
         device = dict(SWITCH_DEVICE)
@@ -242,6 +299,7 @@ class TestNewApiFormat(unittest.TestCase):
         self.assertTrue(device_to_light(device, "http://domoticz.local:8080").state.on)
 
     def test_capitalized_name_field(self):
+        """Capitalized 'Name' key is accepted."""
         # New API returns "Name" (capitalized); old API returned "name".
         device = dict(self.NEW_SWITCH)
         device["Name"] = "light-salon-abat-jour"

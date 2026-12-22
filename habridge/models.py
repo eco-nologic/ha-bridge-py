@@ -1,4 +1,12 @@
-"""Data model for virtual lights, groups, scenes and their HTTP backends."""
+"""Data model for virtual lights, groups, scenes and their HTTP backends.
+
+Classes:
+    LightState: Hue-compatible on/bri/color state of a light.
+    Light: Virtual Alexa/Hue light with backend URLs; properties
+        ``uniqueid``, ``alexa_name`` and ``supports_color``.
+    Group: Named bundle of light ids controllable as one unit.
+    Scene: Saved snapshot of light states, activatable on demand.
+"""
 
 from dataclasses import dataclass, field
 from typing import Dict, List
@@ -51,14 +59,17 @@ class Light:
 
     @property
     def uniqueid(self) -> str:
+        """Stable Hue-style unique id, derived from the light id if unset."""
         return self.unique_id or f"habridge-{self.id}"
 
     @property
     def alexa_name(self) -> str:
+        """Name shown to Alexa: the override if set, else the raw name."""
         return self.name_override or self.name
 
     @property
     def supports_color(self) -> bool:
+        """True when a color endpoint is configured."""
         return bool(self.color_url)
 
 

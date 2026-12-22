@@ -12,6 +12,17 @@ could not be reached, so the caller can show *why* (console, web UI, events).
 
 SD-card friendly: the pull happens once at startup (or on demand via the web
 UI / POST /pull) and results are cached in devices.json — no periodic polling.
+
+Functions:
+    _auth_headers: Basic auth headers for Domoticz HTTP calls.
+    _json_url: Build a ``/json.htm`` URL from a query dict.
+    _describe_exc: Human-readable reason for a connection failure.
+    _fetch_raw_devices: Fetch raw device list (new API, legacy fallback).
+    is_switchable: True for devices Alexa can toggle (on/off, dimmer).
+    _filter_lights: Keep light-family device records.
+    fetch_light_devices: Fetch and filter lights; returns ``(lights, error)``.
+    device_to_light: Map one Domoticz device record to a Light.
+    sync_devices: Fetch lights and add/update them in the bridge store.
 """
 
 import base64
@@ -124,6 +135,7 @@ def device_to_light(device: dict, base_url: str, username: str = "", password: s
     dimmer = (device.get("SwitchType") or "").lower() == "dimmer"
 
     def command(switchcmd: str, extra: dict = None) -> str:
+        # Build one Domoticz ``switchlight`` command URL (On/Off/Set Level).
         query = {"type": "command", "param": "switchlight", "idx": idx, "switchcmd": switchcmd}
         if extra:
             query.update(extra)
@@ -140,6 +152,7 @@ def device_to_light(device: dict, base_url: str, username: str = "", password: s
 
     state = LightState(
         on=status == "on",
+        # Convert Domoticz percent (0-100) to Hue brightness (1-254).
         bri=max(1, min(254, level * 254 // 100)),
     )
 

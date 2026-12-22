@@ -11,6 +11,13 @@ Rules are defined statically in ``config.json``::
       {"name": "Goodnight", "time": "23:00", "days": [0, 1, 2, 3, 4], "scene": "night"},
       {"name": "Coffee", "time": "07:00", "actions": {"3": {"on": true, "bri": 200}}}
     ]
+
+Functions and classes:
+    Rule: Dataclass describing one time-based rule.
+    parse_rules: Validate raw config entries into Rule objects.
+    should_fire: True when a rule matches now and hasn't fired today.
+    apply_rule: Apply a rule's changes and fire the HTTP backends.
+    RulesScheduler: Daemon thread checking rules on a fixed interval.
 """
 
 import logging
@@ -26,6 +33,8 @@ log = logging.getLogger("habridge.rules")
 
 @dataclass
 class Rule:
+    """One scheduled rule: fire ``scene`` or ``actions`` at a wall-clock time."""
+
     name: str
     time: str  # "HH:MM" 24h
     days: Optional[List[int]] = None  # 0=Mon .. 6=Sun; None = every day
@@ -80,6 +89,8 @@ def should_fire(rule: Rule, now: datetime, fired: set) -> bool:
 
     Marks the rule as fired for the day when it returns True.
     """
+    # Dedup key = (rule name, date) so a rule fires at most once per day,
+    # even if the scheduler checks several times within the same minute.
     key = (rule.name, now.date())
     if key in fired:
         return False
@@ -118,6 +129,7 @@ def apply_rule(rule: Rule, bridge_store) -> None:
             if url:
                 urls.append((light, url))
 
+    # Fire HTTP calls outside the lock so a slow device can't block the bridge.
     for light, url in urls:
         fire(light, url)
     log.info("Rule %r applied", rule.name)
@@ -127,6 +139,7 @@ class RulesScheduler(threading.Thread):
     """Daemon thread checking rules every ``check_interval`` seconds."""
 
     def __init__(self, bridge_store, rules: List[Rule], check_interval: int = 20):
+        """Store bridge/rules and start as a daemon thread."""
         super().__init__(daemon=True)
         self.bridge_store = bridge_store
         self.rules = rules
@@ -135,6 +148,7 @@ class RulesScheduler(threading.Thread):
         self._stop = threading.Event()
 
     def run(self) -> None:
+        """Poll all rules until stopped; a failing rule is logged, not fatal."""
         while not self._stop.is_set():
             now = datetime.now()
             for rule in self.rules:
@@ -146,4 +160,5 @@ class RulesScheduler(threading.Thread):
             self._stop.wait(self.check_interval)
 
     def stop(self) -> None:
+        """Signal the polling loop to exit (thread-safe via the event)."""
         self._stop.set()

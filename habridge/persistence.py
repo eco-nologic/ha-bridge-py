@@ -4,6 +4,19 @@
 (pull, rename, expose toggle, scene create/delete) — never on every state
 change — to keep SD card writes minimal. Writes are atomic (temp file +
 ``os.replace``) so a power cut cannot corrupt the cache.
+
+Functions:
+    _atomic_write: Write JSON via temp file + os.replace (crash-safe).
+    light_to_dict: Serialize a Light into a JSON-friendly dict.
+    light_from_dict: Rebuild a Light from a dict, filling safe defaults.
+    save_devices: Atomically persist all known devices to a file.
+    load_devices: Read cached devices; [] when missing or unreadable.
+    save_scenes: Atomically persist all scenes to a file.
+    load_scenes: Read cached scenes; [] when missing or unreadable.
+    save_domoticz_config: Atomically persist Domoticz settings to a file.
+    load_domoticz_config: Read Domoticz settings; {} when missing.
+    save_admin_config: Atomically persist admin login settings to a file.
+    load_admin_config: Read admin login settings; {} when missing.
 """
 
 import json
@@ -14,6 +27,13 @@ from .models import Light, LightState, Scene
 
 
 def _atomic_write(path: str, payload: dict, prefix: str) -> None:
+    """Write ``payload`` as JSON to ``path`` atomically.
+
+    Writes to a temp file in the same directory first, then renames it into
+    place, so a crash mid-write never leaves a half-written cache file.
+    """
+    # Temp file must share the target directory so os.replace stays on one
+    # filesystem (atomic rename); prefix keeps concurrent writers apart.
     directory = os.path.dirname(os.path.abspath(path)) or "."
     fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=prefix, suffix=".tmp")
     try:
@@ -21,6 +41,8 @@ def _atomic_write(path: str, payload: dict, prefix: str) -> None:
             json.dump(payload, fh, indent=2)
         os.replace(tmp_path, path)
     except BaseException:
+        # Best-effort cleanup of the temp file, then re-raise the original
+        # error so callers still see the real failure.
         try:
             os.unlink(tmp_path)
         except OSError:
@@ -29,6 +51,7 @@ def _atomic_write(path: str, payload: dict, prefix: str) -> None:
 
 
 def light_to_dict(light) -> dict:
+    """Serialize a Light (including its state) to a JSON-friendly dict."""
     st = light.state
     return {
         "id": light.id,
@@ -52,6 +75,7 @@ def light_to_dict(light) -> dict:
 
 
 def light_from_dict(data: dict) -> Light:
+    """Rebuild a Light from a cached dict, using safe defaults for missing keys."""
     st = data.get("state", {}) or {}
     return Light(
         id=str(data.get("id")),
@@ -92,6 +116,7 @@ def load_devices(path: str) -> list:
         return []
 
     lights = []
+    # Skip malformed entries individually so one bad record can't wipe the cache.
     for entry in data.get("lights", []):
         try:
             lights.append(light_from_dict(entry))
@@ -126,6 +151,7 @@ def load_scenes(path: str) -> list:
         return []
 
     scenes = []
+    # Skip malformed entries individually so one bad record can't wipe the cache.
     for entry in data.get("scenes", []):
         try:
             scenes.append(

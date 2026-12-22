@@ -5,6 +5,15 @@ can be protected with HTTP Basic auth (admin.json, set from the web UI). The
 Hue API surface Alexa uses stays open, exactly like a real Hue bridge on the
 LAN. Noteworthy moments (Alexa linking, Domoticz reachability) are pushed to
 an in-memory event feed the web UI polls — never written to disk.
+
+Functions:
+    HueRequestHandler: request handler for the whole HTTP surface.
+        - do_OPTIONS: CORS preflight answers.
+        - do_GET: routes GET requests (web UI, status, logs, Hue reads).
+        - do_POST: routes POST requests (Alexa pairing, pull, clears, scenes).
+        - do_PUT: routes PUT requests (light state, management updates).
+        - do_DELETE: deletes a scene.
+    make_server: build the threaded HTTP server with defaults set.
 """
 
 import base64
@@ -57,11 +66,18 @@ LINK_TIMEOUT_SECONDS = 240
 
 
 class HueRequestHandler(BaseHTTPRequestHandler):
+    """HTTP handler for the whole bridge surface: Hue API, web UI, management.
+
+    Public HTTP verbs (do_GET/do_POST/do_PUT/do_DELETE/do_OPTIONS) do the
+    routing; helpers below them implement each endpoint family.
+    """
+
     server_version = "habridge-py/1.0"
     protocol_version = "HTTP/1.1"
 
     # ---- helpers ---------------------------------------------------------
     def _send(self, code: int, body, content_type: str = "application/json") -> None:
+        """Send an HTTP response; dicts/lists are JSON-encoded automatically."""
         if isinstance(body, (dict, list)):
             body = json.dumps(body)
         data = body.encode("utf-8")
@@ -80,6 +96,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def _read_json_body(self) -> dict:
+        """Parse the request body as JSON; anything invalid yields {}."""
         try:
             length = int(self.headers.get("Content-Length", 0) or 0)
         except ValueError:
@@ -103,6 +120,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         return auth
 
     def _authorized(self) -> bool:
+        """Check the Basic auth header against the configured admin login."""
         auth = self._admin_auth()
         if auth is None:
             return True
@@ -129,14 +147,17 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         return False
 
     def _scenes_path(self) -> str:
+        """Configured scenes.json path, or "" when persistence is off."""
         return str(getattr(self.server, "scenes_path", "") or "")
 
     def _save_scenes(self) -> None:
+        """Persist scenes to disk when a path is configured (no-op otherwise)."""
         path = self._scenes_path()
         if path:
             save_scenes(path, bridge_store)
 
     def _save_devices(self) -> None:
+        """Persist the light inventory to disk when a path is configured."""
         path = str(getattr(self.server, "devices_path", "") or "")
         if path:
             save_devices(path, bridge_store)
@@ -147,6 +168,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
 
     # ---- routing ---------------------------------------------------------
     def do_OPTIONS(self):
+        """Answer CORS preflight requests (browsers check before PUT/POST)."""
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, DELETE, OPTIONS")
@@ -155,8 +177,10 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        """Route GET requests: bridge description, web UI, status, logs, Hue reads."""
         path = urlparse(self.path).path
 
+        # Bridge description XML — like a real Hue bridge, served without auth.
         if path in ("/description.xml", "/desc.xml"):
             self._send(200, hue.description_xml(), "application/xml")
             return
@@ -193,6 +217,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def _status_payload(self) -> dict:
+        """Build the full management snapshot shown by the web UI (/status)."""
         rules = getattr(self.server, "rules", []) or []
         cfg = getattr(self.server, "domoticz_cfg", None) or {}
         auth = getattr(self.server, "admin_auth", None) or {}
@@ -234,6 +259,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         }
 
     def _api_get(self, sub: str) -> None:
+        """Serve a Hue API GET request for the given path suffix under /api."""
         sub = sub.rstrip("/")
 
         if sub == "":
@@ -313,6 +339,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        """Route POST requests: Alexa pairing, Domoticz pull, clears, scene create."""
         path = urlparse(self.path).path
         if path == "/api":
             # Emulates "press the link button": hand out a username, but only
@@ -416,6 +443,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         self._send(200, {"id": scene_id, "name": name, "success": {f"/scenes/{scene_id}/name": {"value": name}}})
 
     def do_DELETE(self):
+        """Handle scene deletion: DELETE /api/<user>/scenes/<id> (auth required)."""
         path = urlparse(self.path).path
         match = _SCENE_DELETE_RE.match(path)
         if not match:
@@ -433,6 +461,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         self._send(200, {"success": f"/scenes/{scene_id} was deleted"})
 
     def do_PUT(self):
+        """Route PUT requests: light/group/scene state plus management updates."""
         path = urlparse(self.path).path
         # Always consume the request body so keep-alive connections stay in
         # sync even for routes that ignore it (e.g. scene activation).
@@ -619,12 +648,14 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         self._send(200, payload)
 
     def _set_state(self, light_id: str, body: dict) -> None:
+        """Apply a Hue state update to one light and forward it to the backend."""
         with bridge_store.lock:
             light = bridge_store.lights.get(light_id)
             if light is None:
                 self._send(404, {"error": f"light {light_id} not found"})
                 return
             success, url = apply_changes(light, body)
+        # Backend call runs outside the lock so a slow device never blocks others.
         fire(light, url)
         self._send(
             200,
@@ -632,6 +663,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         )
 
     def _group_action(self, group_id: str, body: dict) -> None:
+        """Apply the same state change to every light in a group."""
         urls = []
         with bridge_store.lock:
             group = bridge_store.groups.get(group_id)
@@ -674,6 +706,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
 
 
 def make_server(address, handler=HueRequestHandler) -> ThreadingHTTPServer:
+    """Create the threaded HTTP server with the link window closed by default."""
     httpd = ThreadingHTTPServer(address, handler)
     httpd.daemon_threads = True
     httpd.link_until = 0.0  # Alexa link window closed by default

@@ -1,4 +1,41 @@
-"""End-to-end tests: HTTP server + mock backend, no real network needed."""
+"""End-to-end tests: HTTP server + mock backend, no real network needed.
+
+Boots the real Hue-bridge server against a local mock "device" backend
+(MockBackendHandler) on 127.0.0.1, then exercises the full HTTP surface:
+light state, groups, scenes, pairing/link window, Domoticz pull, events,
+and the web UI. Nothing outside the loopback interface is contacted.
+
+Functions:
+    MockBackendHandler: fake device backend that records requested paths.
+        do_GET: record path, reply 200 "ok".
+        log_message: silence request logging.
+    TestHueServer: end-to-end HTTP tests against the running bridge.
+        setUpClass: start mock backend + bridge server, seed one light.
+        tearDownClass: shut both servers down.
+        _request: helper issuing a JSON HTTP request to the bridge.
+        test_get_lights: GET /api/.../lights lists the seeded light.
+        test_description_xml: /description.xml mimics a Philips bridge.
+        test_put_on_triggers_backend: turning on hits the light's on URL.
+        test_put_off_triggers_backend: turning off hits the light's off URL.
+        test_put_brightness_triggers_dim: brightness sets bri in dim URL.
+        test_unknown_light_404: unknown light id returns 404.
+        test_root_serves_html_ui: "/" serves the management HTML page.
+        test_status_endpoint: /status reports username and lights.
+        test_pull_endpoint_syncs_and_saves: /pull imports and persists devices.
+        test_pull_reports_domoticz_failure_reason: failed pull reports why.
+        test_link_disabled_by_default: pairing refused (403) until link opens.
+        test_link_window_allows_and_disables: link window opens/closes pairing.
+        test_link_window_auto_expires: link window closes at its deadline.
+        test_events_endpoint_lists_entries: /events lists recent entries.
+        test_events_clear_endpoint: /events/clear empties the event log.
+        test_pull_without_config_returns_400: pull without Domoticz config 400s.
+        test_rename_updates_alexa_name_and_saves: rename sets override + saves.
+        test_group_action_controls_members: group action drives member lights.
+        test_scene_create_activate_delete: scene store/activate/delete cycle.
+        test_color_state_triggers_color_url: hue/sat state calls color URL.
+        test_put_body_does_not_desync_keepalive: PUT body doesn't break keep-alive.
+        test_domoticz_config_update_and_persist: Domoticz config update + save.
+"""
 
 import json
 import os
@@ -18,7 +55,10 @@ backend_calls = []
 
 
 class MockBackendHandler(BaseHTTPRequestHandler):
+    """Fake device backend: records every requested path, replies 200 "ok"."""
+
     def do_GET(self):
+        """Record the requested path and answer with a tiny 200 body."""
         backend_calls.append(self.path)
         body = b"ok"
         self.send_response(200)
@@ -27,12 +67,16 @@ class MockBackendHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, *args):
+        # Silence per-request log spam during tests.
         pass
 
 
 class TestHueServer(unittest.TestCase):
+    """End-to-end HTTP tests against a live bridge + mock backend."""
+
     @classmethod
     def setUpClass(cls):
+        """Start mock backend and bridge, seed one light."""
         cls.backend = ThreadingHTTPServer(("127.0.0.1", 0), MockBackendHandler)
         threading.Thread(target=cls.backend.serve_forever, daemon=True).start()
         backend_port = cls.backend.server_address[1]
@@ -58,10 +102,12 @@ class TestHueServer(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        """Shut down the bridge and the mock backend."""
         cls.httpd.shutdown()
         cls.backend.shutdown()
 
     def _request(self, method, path, body=None):
+        """Issue a JSON HTTP request; return (status, parsed JSON body)."""
         url = f"http://127.0.0.1:{self.port}{path}"
         data = json.dumps(body).encode("utf-8") if body is not None else None
         request = urllib.request.Request(url, data=data, method=method)
@@ -69,18 +115,21 @@ class TestHueServer(unittest.TestCase):
             return response.status, json.loads(response.read().decode("utf-8"))
 
     def test_get_lights(self):
+        """GET /lights lists the seeded light."""
         status, payload = self._request("GET", "/api/testuser/lights")
         self.assertEqual(status, 200)
         self.assertIn("1", payload)
         self.assertEqual(payload["1"]["name"], "Test Lamp")
 
     def test_description_xml(self):
+        """/description.xml identifies the bridge like a Philips one."""
         url = f"http://127.0.0.1:{self.port}/description.xml"
         with urllib.request.urlopen(url, timeout=5) as response:
             body = response.read().decode("utf-8")
         self.assertIn("Royal Philips Electronics", body)
 
     def test_put_on_triggers_backend(self):
+        """Turning the light on calls the backend's on URL."""
         backend_calls.clear()
         status, payload = self._request("PUT", "/api/testuser/lights/1/state", {"on": True})
         self.assertEqual(status, 200)
@@ -91,16 +140,19 @@ class TestHueServer(unittest.TestCase):
         self.assertTrue(light["state"]["on"])
 
     def test_put_off_triggers_backend(self):
+        """Turning the light off calls the backend's off URL."""
         backend_calls.clear()
         self._request("PUT", "/api/testuser/lights/1/state", {"on": False})
         self.assertIn("/off", backend_calls)
 
     def test_put_brightness_triggers_dim(self):
+        """Brightness update substitutes bri into the dim URL."""
         backend_calls.clear()
         self._request("PUT", "/api/testuser/lights/1/state", {"on": True, "bri": 128})
         self.assertTrue(any("/dim/128" in call for call in backend_calls), backend_calls)
 
     def test_unknown_light_404(self):
+        """State change for an unknown light returns 404."""
         url = f"http://127.0.0.1:{self.port}/api/testuser/lights/99/state"
         data = json.dumps({"on": True}).encode("utf-8")
         request = urllib.request.Request(url, data=data, method="PUT")
@@ -109,6 +161,7 @@ class TestHueServer(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 404)
 
     def test_root_serves_html_ui(self):
+        """/ serves the management HTML page."""
         url = f"http://127.0.0.1:{self.port}/"
         with urllib.request.urlopen(url, timeout=5) as response:
             body = response.read().decode("utf-8")
@@ -117,12 +170,14 @@ class TestHueServer(unittest.TestCase):
         self.assertIn("Pull from Domoticz", body)
 
     def test_status_endpoint(self):
+        """/status reports the username and light ids."""
         status, payload = self._request("GET", "/status")
         self.assertEqual(status, 200)
         self.assertIn("username", payload)
         self.assertIn("1", payload["lights"])
 
     def test_pull_endpoint_syncs_and_saves(self):
+        """/pull imports devices from Domoticz and persists them."""
         import tempfile
 
         import habridge.domoticz as domoticz_module
@@ -139,6 +194,7 @@ class TestHueServer(unittest.TestCase):
         self.httpd.domoticz_cfg = {"url": "http://domoticz.local:8080"}
 
         try:
+            # POST /pull returns {"added": n, "saved": bool, "error": ...}.
             url = f"http://127.0.0.1:{self.port}/pull"
             request = urllib.request.Request(url, data=b"", method="POST")
             with urllib.request.urlopen(request, timeout=5) as response:
@@ -185,6 +241,7 @@ class TestHueServer(unittest.TestCase):
 
     def test_link_disabled_by_default(self):
         """Pairing is refused (403) until the link window is opened."""
+        # No credentials needed for pairing requests themselves (Hue API).
         url = f"http://127.0.0.1:{self.port}/api"
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"), timeout=5)
@@ -238,6 +295,7 @@ class TestHueServer(unittest.TestCase):
             self._request("PUT", "/api/testuser/link", {"open": False})
 
     def test_events_endpoint_lists_entries(self):
+        """/events returns the most recent event entries."""
         from habridge.events import events
 
         events.clear()
@@ -249,6 +307,7 @@ class TestHueServer(unittest.TestCase):
             events.clear()
 
     def test_events_clear_endpoint(self):
+        """POST /events/clear empties the event log."""
         from habridge.events import events
 
         events.emit("info", "to be cleared")
@@ -256,6 +315,7 @@ class TestHueServer(unittest.TestCase):
         self.assertEqual(events.entries(), [])
 
     def test_pull_without_config_returns_400(self):
+        """Pulling with no Domoticz configured returns 400."""
         self.httpd.domoticz_cfg = {}
         url = f"http://127.0.0.1:{self.port}/pull"
         request = urllib.request.Request(url, data=b"", method="POST")
@@ -264,6 +324,7 @@ class TestHueServer(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 400)
 
     def test_rename_updates_alexa_name_and_saves(self):
+        """Renaming sets a name override (Alexa name) and saves devices."""
         import tempfile
 
         directory = tempfile.TemporaryDirectory()
@@ -288,6 +349,7 @@ class TestHueServer(unittest.TestCase):
             directory.cleanup()
 
     def test_group_action_controls_members(self):
+        """A group action drives every member light's backend URL."""
         from habridge.models import Group
 
         store.bridge_store.add_light(
@@ -318,6 +380,7 @@ class TestHueServer(unittest.TestCase):
             store.bridge_store.lights.pop("2", None)
 
     def test_scene_create_activate_delete(self):
+        """Create a scene, activate it to restore state, then delete it."""
         import tempfile
 
         directory = tempfile.TemporaryDirectory()
@@ -360,6 +423,7 @@ class TestHueServer(unittest.TestCase):
             directory.cleanup()
 
     def test_color_state_triggers_color_url(self):
+        """Hue/sat updates substitute values into the light's color URL."""
         light = store.bridge_store.lights["1"]
         original_color_url = light.color_url
         light.color_url = f"http://127.0.0.1:{self.backend_port}/color?h={{hue}}&s={{sat}}&c={{ct}}"
@@ -416,6 +480,7 @@ class TestHueServer(unittest.TestCase):
             store.bridge_store.scenes.pop(scene_id, None)
 
     def test_domoticz_config_update_and_persist(self):
+        """Updating Domoticz config applies live, masks password, persists."""
         import tempfile
 
         directory = tempfile.TemporaryDirectory()

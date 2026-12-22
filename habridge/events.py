@@ -4,6 +4,13 @@ SD-card friendly: events live in RAM only — a bounded ``deque`` that is never
 written to disk. The web UI polls ``GET /events`` to show recent activity such
 as "Alexa linked" or "Domoticz unreachable: <reason>". Complements the log
 buffer: logs are the full debug trail, events are the few noteworthy moments.
+
+Functions:
+    EventBuffer: Bounded, thread-safe ring of recent events.
+        __init__: Create the bounded deque and its lock.
+        emit: Append one timestamped event (never raises).
+        entries: Snapshot the current entries as a list.
+        clear: Drop all buffered events.
 """
 
 import collections
@@ -21,10 +28,12 @@ class EventBuffer:
     """A bounded, thread-safe ring of recent events kept in memory."""
 
     def __init__(self, maxlen: int = 100):
+        """Start with an empty ring holding at most ``maxlen`` events."""
         self._entries = collections.deque(maxlen=maxlen)
         self._lock = threading.Lock()
 
     def emit(self, kind: str, message: str) -> None:
+        """Append a timestamped event of the given kind; swallow all errors."""
         try:
             entry = {
                 "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -37,10 +46,12 @@ class EventBuffer:
             pass
 
     def entries(self) -> list:
+        """Return a snapshot copy of the buffered events."""
         with self._lock:
             return list(self._entries)
 
     def clear(self) -> None:
+        """Remove all buffered events."""
         with self._lock:
             self._entries.clear()
 

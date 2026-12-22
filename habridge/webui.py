@@ -1,4 +1,11 @@
-"""Single-page web UI for managing the bridge (served at /)."""
+"""Single-page web UI for managing the bridge (served at /).
+
+The whole UI lives in one static HTML/JS document (``PAGE``) with no build
+step or external assets; it talks to the bridge's HTTP API for all state.
+
+Functions:
+    render_page: Return the full HTML document for the UI.
+"""
 
 PAGE = """<!doctype html>
 <html lang="en">
@@ -552,4 +559,5 @@ setInterval(loadEvents, 5000);
 
 
 def render_page() -> str:
+    """Return the single-page UI as one static HTML document (the PAGE string)."""
     return PAGE

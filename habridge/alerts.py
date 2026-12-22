@@ -17,6 +17,12 @@ The target (url/username/password) and the enabled flag come from the
 Domoticz connection settings; repeated identical messages are throttled
 (one per key per :data:`THROTTLE_SECONDS`) so a flapping device cannot
 spam Domoticz or its notifications.
+
+Functions:
+    set_target: Store the Domoticz connection settings to report against.
+    enabled: True when a URL is set and alerts are not disabled.
+    _send: Fire one ``json.htm`` command at Domoticz.
+    report: Send a throttled message (log entry + notifications).
 """
 
 import logging
@@ -30,7 +36,7 @@ log = logging.getLogger("habridge.alerts")
 
 # Identical messages are reported at most once per window.
 THROTTLE_SECONDS = 600.0
-_MAX_KEYS = 64
+_MAX_KEYS = 64  # cap the throttle table so it cannot grow without bound
 
 _target = {}  # domoticz connection settings (url/username/password/alerts)
 _sent_at = {}  # throttle key -> monotonic deadline start
@@ -49,6 +55,7 @@ def enabled() -> bool:
 
 
 def _send(params: dict) -> None:
+    """Fire one ``json.htm`` command at the configured Domoticz; raises on failure."""
     headers = _auth_headers(
         str(_target.get("username", "") or ""),
         str(_target.get("password", "") or ""),
@@ -75,6 +82,7 @@ def report(message: str, key: str = None, force: bool = False) -> str:
                 return ""  # throttled
             _sent_at[key] = now + THROTTLE_SECONDS
             if len(_sent_at) > _MAX_KEYS:
+                # Table full: drop every entry whose throttle window has passed.
                 for old in [k for k, t in _sent_at.items() if now >= t]:
                     _sent_at.pop(old, None)
 
