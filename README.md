@@ -281,6 +281,9 @@ curl -X PUT http://<pi>/api/<anyuser>/admin -d '{"username": "admin", "password"
 - Credentials are stored in `admin.json` (atomic write) and reloaded at startup
 - Leaving the username blank disables the login again (the UI reopens on the LAN)
 - Omitting the password in an update keeps the existing one
+- The password is **stored hashed** in `admin.json` (salted SHA-256, never
+  clear text); old clear-text files keep working until the password is
+  changed once
 - The password is never returned by any endpoint (`/status` only reports
   whether one is set)
 - Deleting `admin.json` resets to the forced admin/admin first-run state

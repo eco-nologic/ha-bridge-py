@@ -53,6 +53,28 @@ class DefaultLoginTests(unittest.TestCase):
         save_admin_config(self.admin_path, {"username": "eric", "password": "s3cret", "must_change": False})
         self.assertFalse(load_admin_config(self.admin_path)["must_change"])
 
+    def test_password_is_stored_hashed_not_clear_text(self):
+        """admin.json holds a salted hash; the clear text never hits disk."""
+        from habridge.persistence import check_password
+
+        secret = "hunter2-ok"
+        save_admin_config(self.admin_path, {"username": "eric", "password": secret})
+        with open(self.admin_path, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+        self.assertNotIn(secret, raw)
+        self.assertIn("password_hash", raw)
+        loaded = load_admin_config(self.admin_path)
+        self.assertTrue(check_password(loaded["password_hash"], secret))
+        self.assertFalse(check_password(loaded["password_hash"], "wrong"))
+
+    def test_legacy_clear_text_file_still_loads(self):
+        """An old admin.json with a clear-text password keeps working."""
+        with open(self.admin_path, "w", encoding="utf-8") as fh:
+            json.dump({"version": 1, "username": "eric", "password": "oldpw"}, fh)
+        loaded = load_admin_config(self.admin_path)
+        self.assertEqual(loaded.get("password"), "oldpw")
+        self.assertNotIn("password_hash", loaded)
+
     # -- live server -------------------------------------------------------
 
     def _serve(self, admin_auth):

@@ -34,6 +34,7 @@ from .events import KIND_ALEXA, KIND_DOMOTICZ, events
 from .logbuffer import buffer as log_buffer
 from .models import Scene
 from .persistence import (
+    check_password,
     save_admin_config,
     save_devices,
     save_domoticz_config,
@@ -121,7 +122,12 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         return auth
 
     def _authorized(self) -> bool:
-        """Check the Basic auth header against the configured admin login."""
+        """Check the Basic auth header against the configured admin login.
+
+        The stored password is a salted hash (``password_hash``); older files
+        may still hold clear text (``password``), which is accepted until the
+        password is changed once (then it is re-saved hashed).
+        """
         auth = self._admin_auth()
         if auth is None:
             return True
@@ -133,9 +139,12 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             return False
         user, _, password = decoded.partition(":")
-        return hmac.compare_digest(user, str(auth.get("username", ""))) and hmac.compare_digest(
-            password, str(auth.get("password", ""))
-        )
+        if not hmac.compare_digest(user, str(auth.get("username", ""))):
+            return False
+        stored_hash = str(auth.get("password_hash", "") or "")
+        if stored_hash:
+            return check_password(stored_hash, password)
+        return hmac.compare_digest(password, str(auth.get("password", "")))
 
     def _require_auth(self) -> bool:
         """True when the request may proceed; otherwise answers 401."""
@@ -648,8 +657,15 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         auth["username"] = username
         if not username:
             auth["password"] = ""
+            auth.pop("password_hash", None)
         elif password:
             auth["password"] = str(password)
+            # Store the new password hashed; save_admin_config writes only
+            # the hash to disk (the clear text lives in memory for this
+            # session only, e.g. for the first-run default check).
+            from .persistence import hash_password
+
+            auth["password_hash"] = hash_password(str(password))
         # Saving any password other than the first-run default clears the
         # "change me" lock (keeping the default password does not — the
         # user must actually pick something else).
@@ -669,7 +685,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
                 "success": "management login updated",
                 "saved": saved,
                 "username": username,
-                "password_set": bool(auth.get("password")),
+                "password_set": bool(auth.get("password") or auth.get("password_hash")),
                 "auth_enabled": bool(username),
             },
         )

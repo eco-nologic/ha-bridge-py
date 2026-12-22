@@ -21,8 +21,11 @@ Functions:
     load_tokens: Read the API-token registry; {} when missing.
 """
 
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import tempfile
 
 from .models import Light, LightState, Scene
@@ -198,19 +201,51 @@ def load_domoticz_config(path: str) -> dict:
     }
 
 
+def hash_password(password: str) -> str:
+    """Return ``salt$sha256(salt+password)`` — never stores the clear text."""
+    salt = secrets.token_hex(8)
+    digest = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+    return f"{salt}${digest}"
+
+
+def check_password(stored: str, password: str) -> bool:
+    """Verify ``password`` against a stored ``salt$hash`` (constant-time)."""
+    salt, _, digest = str(stored).partition("$")
+    if not salt or not digest:
+        return False
+    expected = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+    return hmac.compare_digest(digest, expected)
+
+
 def save_admin_config(path: str, cfg: dict) -> None:
-    """Atomically write the management-interface login settings to ``path``."""
+    """Atomically write the management login settings to ``path``.
+
+    The password is stored **hashed** (``password_hash``), never in clear
+    text: an incoming ``password`` value is hashed before writing, and an
+    already-hashed ``password_hash`` is written as-is.
+    """
     payload = {
         "version": 1,
         "username": str(cfg.get("username", "") or ""),
-        "password": str(cfg.get("password", "") or ""),
         "must_change": bool(cfg.get("must_change", False)),
     }
+    password_hash = str(cfg.get("password_hash", "") or "")
+    if not password_hash:
+        password = str(cfg.get("password", "") or "")
+        if password:
+            password_hash = hash_password(password)
+    if password_hash:
+        payload["password_hash"] = password_hash
     _atomic_write(path, payload, ".admin-")
 
 
 def load_admin_config(path: str) -> dict:
-    """Read saved management login settings; empty dict if missing."""
+    """Read saved management login settings; empty dict if missing.
+
+    Returns ``password_hash`` when present; legacy files with a clear-text
+    ``password`` still load (the server accepts them until the password is
+    changed once, at which point they are re-saved hashed).
+    """
     try:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
@@ -218,11 +253,16 @@ def load_admin_config(path: str) -> dict:
         return {}
     if not isinstance(data, dict):
         return {}
-    return {
+    result = {
         "username": str(data.get("username", "") or ""),
-        "password": str(data.get("password", "") or ""),
         "must_change": bool(data.get("must_change", False)),
     }
+    password_hash = str(data.get("password_hash", "") or "")
+    if password_hash:
+        result["password_hash"] = password_hash
+    else:
+        result["password"] = str(data.get("password", "") or "")
+    return result
 
 
 def save_tokens(path: str, tokens: dict) -> None:
