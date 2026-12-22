@@ -643,7 +643,7 @@ $("#backup").addEventListener("click", async () => {
 });
 
 $("#restore").addEventListener("click", () => {
-  if (confirm("Restore overwrites the current configuration (tokens, devices, scenes, settings)\n"
+  if (confirm("Restore overwrites the current configuration (tokens, devices, scenes, settings) "
               + "and restarts the bridge. Continue?")) {
     $("#restore-file").click();
   }
