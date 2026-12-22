@@ -98,6 +98,7 @@ BODY_START = """</style>
 # Page title and the main toolbar (Pull from Domoticz / Save scene / Logs)
 # with the status message span.
 TOOLBAR = """<h1>ha-bridge-py</h1>
+<div id="mustchange" hidden style="background:#8a1f1f;color:#fff;padding:10px 14px;border-radius:8px;margin:0 0 12px;font-weight:600">&#9888; Default login in use (admin / admin) — change the password now: Settings &rarr; Management login.</div>
 <div class="toolbar">
   <button id="pull">Pull from Domoticz</button>
   <button id="savesScene">Save scene</button>
@@ -519,6 +520,15 @@ async function refresh() {
     $("#admin-user").value = auth.username || "";
     $("#admin-pass").placeholder = auth.password_set ? "(saved - type to replace)" : "";
   }
+
+  // --- first-run default password banner ---
+  $("#mustchange").hidden = !auth.must_change;
+  if (auth.must_change && !window._mustChangeOpened) {
+    // First connection with admin/admin: open the change-password panel.
+    window._mustChangeOpened = true;
+    document.querySelector('[data-panel="admin"]').click();
+    $("#panel-admin").scrollIntoView({ behavior: "smooth" });
+  }
 }
 """
 
@@ -563,6 +573,7 @@ $("#admin-save").addEventListener("click", async () => {
     $("#admin-status").textContent = r.auth_enabled
       ? `Login enabled for "${r.username}"${r.saved ? " (saved to admin.json)" : ""}. The next page load will ask for credentials.`
       : "Login disabled — management interface is open again.";
+    refresh();  // clears the default-password banner when must_change is gone
   } catch (e) { $("#admin-status").textContent = "Save failed: " + e.message; }
 });
 

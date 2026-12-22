@@ -49,7 +49,8 @@ handshake to break.
   apps, ...). Throttled to one alert per problem per 10 minutes; toggle in
   Settings → Domoticz connection
 - **Management login**: protect the web UI and management endpoints with a
-  user/password (HTTP Basic); the Hue API Alexa uses stays open
+  user/password (HTTP Basic); first run defaults to **admin/admin** with a
+  forced password change on first connection; the Hue API Alexa uses stays open
 - Dimmable, on/off and color light types
 - **Groups**: bundle lights in `config.json`, control them as one unit (Hue
   group API + web UI)
@@ -264,6 +265,13 @@ The web UI and every management endpoint (`/`, `/status`, `/logs`, `/events`,
 Basic auth. The Hue API that Alexa uses (`/description.xml`, `/api/<user>/...`)
 is **never** gated, so discovery and voice control keep working.
 
+**First run:** the bridge starts with the default login **admin / admin** and
+forces a change on first connection — a banner appears in the web UI, the
+change-password panel opens by itself, and management actions (pull, Domoticz
+settings, scenes, link) are refused with a clear error until you pick a real
+password. Re-saving `admin` keeps the lock; saving any other password lifts
+it. The Hue API is unaffected throughout.
+
 Set the credentials from the *Management login* form in the web UI, or:
 
 ```bash
@@ -275,6 +283,7 @@ curl -X PUT http://<pi>/api/<anyuser>/admin -d '{"username": "admin", "password"
 - Omitting the password in an update keeps the existing one
 - The password is never returned by any endpoint (`/status` only reports
   whether one is set)
+- Deleting `admin.json` resets to the forced admin/admin first-run state
 
 ### Log viewer
 

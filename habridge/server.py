@@ -146,6 +146,24 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         return False
 
+    def _require_password_changed(self) -> bool:
+        """True unless the first-run default password (admin/admin) is still in use.
+
+        While ``must_change`` is set, management actions are refused (403)
+        until the user picks a real password — the web UI shows a banner and
+        the change endpoint (PUT /api/<user>/admin) itself stays available.
+        The Hue API Alexa uses is never affected.
+        """
+        auth = self._admin_auth()
+        if auth is not None and auth.get("must_change"):
+            self._send(
+                403,
+                {"error": "the default admin password must be changed first "
+                          "(Settings → Management login)"},
+            )
+            return False
+        return True
+
     def _scenes_path(self) -> str:
         """Configured scenes.json path, or "" when persistence is off."""
         return str(getattr(self.server, "scenes_path", "") or "")
@@ -239,6 +257,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
             "auth": {
                 "username": str(auth.get("username", "") or ""),
                 "password_set": bool(auth.get("password")),
+                "must_change": bool(auth.get("must_change")),
             },
             "lights": {lid: hue.light_json(l) for lid, l in bridge_store.lights.items()},
             "groups": {
@@ -358,10 +377,14 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         if path == "/pull":
             if not self._require_auth():
                 return
+            if not self._require_password_changed():
+                return
             self._pull()
             return
         if path == "/logs/clear":
             if not self._require_auth():
+                return
+            if not self._require_password_changed():
                 return
             log_buffer.clear()
             self._send(200, {"success": "log buffer cleared"})
@@ -369,12 +392,16 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         if path == "/events/clear":
             if not self._require_auth():
                 return
+            if not self._require_password_changed():
+                return
             events.clear()
             self._send(200, {"success": "event feed cleared"})
             return
         match = _SCENE_CREATE_RE.match(path)
         if match:
             if not self._require_auth():
+                return
+            if not self._require_password_changed():
                 return
             self._create_scene(self._read_json_body())
             return
@@ -451,6 +478,8 @@ class HueRequestHandler(BaseHTTPRequestHandler):
             return
         if not self._require_auth():
             return
+        if not self._require_password_changed():
+            return
         scene_id = match.group(2)
         with bridge_store.lock:
             if scene_id not in bridge_store.scenes:
@@ -489,6 +518,8 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         if _DOMOTICZ_RE.match(path):
             if not self._require_auth():
                 return
+            if not self._require_password_changed():
+                return
             self._set_domoticz(body)
             return
         if _ADMIN_RE.match(path):
@@ -498,6 +529,8 @@ class HueRequestHandler(BaseHTTPRequestHandler):
             return
         if _LINK_RE.match(path):
             if not self._require_auth():
+                return
+            if not self._require_password_changed():
                 return
             self._set_link(body)
             return
@@ -571,6 +604,11 @@ class HueRequestHandler(BaseHTTPRequestHandler):
             auth["password"] = ""
         elif password:
             auth["password"] = str(password)
+        # Saving any password other than the first-run default clears the
+        # "change me" lock (keeping the default password does not — the
+        # user must actually pick something else).
+        if username and auth.get("must_change") and str(auth.get("password", "")) != "admin":
+            auth["must_change"] = False
 
         path = str(getattr(self.server, "admin_config_path", "") or "")
         saved = False

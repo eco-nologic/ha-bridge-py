@@ -108,6 +108,11 @@ def main(argv=None) -> int:
     from habridge.persistence import load_admin_config
 
     admin_auth = load_admin_config(args.admin_config)
+    if not admin_auth:
+        # First run (no admin.json yet): default credentials with a forced
+        # password change on first connection. Saving an empty username from
+        # the UI disables auth for good (admin.json then exists).
+        admin_auth = {"username": "admin", "password": "admin", "must_change": True}
 
     # 1. Manual devices from config are always fresh.
     for light in lights:

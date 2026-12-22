@@ -202,6 +202,7 @@ def save_admin_config(path: str, cfg: dict) -> None:
         "version": 1,
         "username": str(cfg.get("username", "") or ""),
         "password": str(cfg.get("password", "") or ""),
+        "must_change": bool(cfg.get("must_change", False)),
     }
     _atomic_write(path, payload, ".admin-")
 
@@ -218,4 +219,5 @@ def load_admin_config(path: str) -> dict:
     return {
         "username": str(data.get("username", "") or ""),
         "password": str(data.get("password", "") or ""),
+        "must_change": bool(data.get("must_change", False)),
     }
