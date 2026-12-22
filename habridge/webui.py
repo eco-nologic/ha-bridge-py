@@ -2,21 +2,24 @@
 
 The UI is a static HTML/JS document with no build step or external assets;
 it talks to the bridge's HTTP API for all state. Instead of one giant string,
-the page is assembled from named chunks — one per sub-display — concatenated
-in :func:`render_page`:
+the page is assembled from named chunks — one per sub-display, each with a
+description comment — concatenated in :func:`render_page`:
 
     PAGE_HEAD / CSS / BODY_START   document head and stylesheet
     TOOLBAR / SETTINGS             top buttons, Settings menu + panels
     ACTIVITY / LINK                activity feed, Alexa link window
     SCENES / GROUPS / DEVICES      scene chips, group cards, device grid
     RULES / LOGMODAL               rules list, in-memory log viewer modal
-    JS                             the whole front-end script
+    JS_HELPERS / JS_LINK / JS_SETTINGS_MENU / JS_DEVICES / JS_REFRESH /
+    JS_ACTIONS / JS_EVENTS / JS_LOGS / JS_BOOT   the front-end script,
+                                     one chunk per feature
     PAGE_TAIL                      closing tags
 
 Functions:
     render_page: Return the full HTML document for the UI (all chunks joined).
 """
 
+# Document head: doctype, html/head opening tags, meta, title, <style> open.
 PAGE_HEAD = """<!doctype html>
 <html lang="en">
 <head>
@@ -26,6 +29,8 @@ PAGE_HEAD = """<!doctype html>
 <style>
 """
 
+# The whole stylesheet: layout, cards, rows view, settings panels, modal,
+# activity feed colours.
 CSS = """  body{font-family:system-ui,sans-serif;background:#111827;color:#e5e7eb;margin:0;padding:24px}
   h1{font-size:1.3rem;margin:0 0 16px}
   h2{font-size:1rem;margin:24px 0 10px;color:#9ca3af;text-transform:uppercase;letter-spacing:.05em}
@@ -84,11 +89,14 @@ CSS = """  body{font-family:system-ui,sans-serif;background:#111827;color:#e5e7e
   .event.info .k{color:#9ca3af}
 """
 
+# Closes the stylesheet and opens head/body.
 BODY_START = """</style>
 </head>
 <body>
 """
 
+# Page title and the main toolbar (Pull from Domoticz / Save scene / Logs)
+# with the status message span.
 TOOLBAR = """<h1>ha-bridge-py</h1>
 <div class="toolbar">
   <button id="pull">Pull from Domoticz</button>
@@ -98,6 +106,8 @@ TOOLBAR = """<h1>ha-bridge-py</h1>
 </div>
 """
 
+# Settings section: menu buttons plus the two hidden panels — Domoticz
+# connection (URL/user/password/alerts) and management login.
 SETTINGS = """
 <h2>Settings</h2>
 <div class="toolbar" style="margin-bottom:12px">
@@ -122,11 +132,13 @@ SETTINGS = """
 </div>
 """
 
+# Activity feed container (filled by JS_EVENTS polling /events).
 ACTIVITY = """
 <h2>Activity</h2>
 <div id="events" class="events"><span class="meta">Waiting for events…</span></div>
 """
 
+# Alexa link window card: Allow/Disable button + status (driven by JS_LINK).
 LINK = """
 <h2>Alexa link</h2>
 <div class="card" style="max-width:440px">
@@ -140,16 +152,19 @@ LINK = """
 </div>
 """
 
+# Scenes section: chips container (run/delete buttons added by JS_REFRESH).
 SCENES = """
 <h2>Scenes</h2>
 <div id="scenes" class="chips"></div>
 """
 
+# Groups section: grid container for group cards (built by JS_REFRESH).
 GROUPS = """
 <h2>Groups</h2>
 <div id="groups" class="grid"></div>
 """
 
+# Devices section: expose filter + widgets/rows display buttons, and the grid container.
 DEVICES = """
 <h2>Devices</h2>
 <div class="toolbar" style="margin-bottom:12px">
@@ -163,11 +178,13 @@ DEVICES = """
 <div id="grid" class="grid"></div>
 """
 
+# Rules section: list container (rendered by JS_REFRESH from config.json rules).
 RULES = """
 <h2>Rules</h2>
 <div id="rules" class="rules"></div>
 """
 
+# Log viewer modal: hidden until the Logs button opens it (driven by JS_LOGS).
 LOGMODAL = """
 <div id="logmodal" class="modal" hidden>
   <div class="modal-inner">
@@ -181,7 +198,11 @@ LOGMODAL = """
 </div>
 """
 
-JS = """
+# --- front-end script, one chunk per feature ---
+
+# Shared helpers and state: $(), api()/put()/setState() fetch wrappers,
+# hexToHueSat color conversion, and the module-level JS state variables.
+JS_HELPERS = """
 <script>
 const $ = (s) => document.querySelector(s);
 let USER = "";
@@ -227,7 +248,11 @@ function hexToHueSat(hex) {
   const s = max ? d / max : 0;
   return { hue: Math.round(h / 360 * 65535), sat: Math.round(s * 254) };
 }
+"""
 
+# Alexa link window: Allow/Disable button, status text and the cosmetic
+# countdown (the server enforces the real 240s expiry).
+JS_LINK = """
 // --- Alexa link window (Allow link / Disable link) ---
 function updateLinkUi() {
   const btn = $("#linkToggle");
@@ -260,7 +285,11 @@ setInterval(() => {
     updateLinkUi();
   }
 }, 1000);
+"""
 
+# Settings menu: open/close the Domoticz-connection and admin-login panels
+# (one panel visible at a time).
+JS_SETTINGS_MENU = """
 // --- Settings menu (Domoticz connection / Management login) ---
 document.querySelectorAll("[data-panel]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -276,7 +305,11 @@ document.querySelectorAll("[data-panel]").forEach((btn) => {
     }
   });
 });
+"""
 
+# Devices grid: renderLights() (cards or aligned rows, expose filter),
+# plus the filter and widgets/rows display buttons.
+JS_DEVICES = """
 // --- lights grid (expose filter + widgets/rows display) ---
 function renderLights() {
   if (!lastStatus) return;
@@ -383,7 +416,11 @@ document.querySelectorAll("[data-view]").forEach((btn) => {
     document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("active", b === btn));
   });
 });
+"""
 
+# Main refresh: fetch /status and re-render scenes, groups, devices, rules,
+# the link window and the settings panels (filled once, never clobbered).
+JS_REFRESH = """
 async function refresh() {
   const status = await api("/status");
   USER = status.username;
@@ -483,7 +520,11 @@ async function refresh() {
     $("#admin-pass").placeholder = auth.password_set ? "(saved - type to replace)" : "";
   }
 }
+"""
 
+# Button actions: Pull from Domoticz, save Domoticz settings, save admin
+# login, save a scene.
+JS_ACTIONS = """
 $("#pull").addEventListener("click", async () => {
   $("#msg").textContent = "Pulling from Domoticz…";
   try {
@@ -538,7 +579,10 @@ $("#savesScene").addEventListener("click", async () => {
   } catch (e) { $("#msg").textContent = "Save scene failed: " + e.message; }
   refresh();
 });
+"""
 
+# Activity feed: recent events (Alexa discovery/link, Domoticz status).
+JS_EVENTS = """
 // --- activity feed (Alexa discovery/link, Domoticz status) ---
 async function loadEvents() {
   try {
@@ -552,7 +596,10 @@ async function loadEvents() {
       `<span>${e.message}</span></div>`).join("");
   } catch (e) { /* ignore transient poll errors */ }
 }
+"""
 
+# Log viewer modal: load /logs, poll every 3s while open, clear button.
+JS_LOGS = """
 // --- log viewer (in-memory, polls while open) ---
 async function loadLogs() {
   try {
@@ -582,13 +629,17 @@ $("#logclear").addEventListener("click", async () => {
   try { await api("/logs/clear", { method: "POST" }); } catch (e) { /* ignore */ }
   loadLogs();
 });
+"""
 
+# Boot: initial render + event polling, then close the script tag.
+JS_BOOT = """
 refresh().catch((e) => { $("#msg").textContent = "Error: " + e.message; });
 loadEvents();
 setInterval(loadEvents, 5000);
 </script>
 """
 
+# Closing tags of the HTML document.
 PAGE_TAIL = """</body>
 </html>
 """
@@ -596,7 +647,9 @@ PAGE_TAIL = """</body>
 # The full document: document head, then one chunk per sub-display, in order.
 PAGE = (
     PAGE_HEAD + CSS + BODY_START + TOOLBAR + SETTINGS + ACTIVITY + LINK
-    + SCENES + GROUPS + DEVICES + RULES + LOGMODAL + JS + PAGE_TAIL
+    + SCENES + GROUPS + DEVICES + RULES + LOGMODAL
+    + JS_HELPERS + JS_LINK + JS_SETTINGS_MENU + JS_DEVICES + JS_REFRESH
+    + JS_ACTIONS + JS_EVENTS + JS_LOGS + JS_BOOT + PAGE_TAIL
 )
 
 
