@@ -140,8 +140,14 @@ HTTP layer, check identity and wire format first.
 
 - Lights: Domoticz `idx` → wire id `<idx>` (internal key `domo-<idx>`);
   commands via `GET /json.htm?type=command&param=switchlight&idx=<N>&switchcmd=On|Off`.
-- Scenes: `param=switchscene` with the scene idx; exposed scenes appear in
-  Alexa as Hue scenes.
+- Scenes: `param=switchscene` with the scene idx. Alexa's Hue skill never
+  imports Hue scenes as devices, so every exposed scene is also exposed as
+  a virtual switch light (wire id `scene-<idx>`, name = scene name):
+  "Alexa, turn on <scene>" fires the scene command (bridge-native scenes
+  apply their captured states instead). Renaming or hiding the switch
+  mirrors back to the scene — the scene registry stays the single source
+  of truth; mirrors are rebuilt at startup, after pulls, and on scene
+  create/rename/delete.
 - Sensors are pulled but hidden from Alexa by default (`exposed` flag per
   device in the web UI).
 - "Pull from Domoticz" re-syncs devices/scenes; results persist to
