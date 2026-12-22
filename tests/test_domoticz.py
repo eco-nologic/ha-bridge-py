@@ -18,6 +18,8 @@ Functions:
         tearDown: restore the real fetch_light_devices.
         test_sync_adds_only_lights: only lights added; re-sync keeps state.
         test_sync_reports_fetch_error: fetch failure reason surfaces.
+        test_pull_never_duplicates_by_id_or_name: id/name match -> no duplicate.
+        test_pull_keeps_existing_configuration: config kept, URLs refreshed.
     TestFetchErrorReasons: _fetch_raw_devices / _describe_exc error text.
         test_connection_refused_reason: refused connection gets a reason.
         test_describe_http_error: HTTP error mentions its status code.
@@ -172,6 +174,46 @@ class TestSync(unittest.TestCase):
         self.assertEqual(added, 0)
         self.assertEqual(error, "cannot reach Domoticz: refused")
         self.assertEqual(store.bridge_store.lights, {})
+
+    def test_pull_never_duplicates_by_id_or_name(self):
+        """Re-pull adds nothing; a same-name device is not duplicated."""
+        sync_devices(store.bridge_store, "http://domoticz.local:8080")
+        # A manual device sharing the Domoticz name must not be duplicated.
+        sync_devices(store.bridge_store, "http://domoticz.local:8080")
+        self.assertEqual(len(store.bridge_store.lights), 2)
+
+        # Same name, different idx (e.g. device recreated in Domoticz):
+        # the name match skips it instead of adding a second entry.
+        moved = dict(SWITCH_DEVICE, idx=999)
+        self._module.fetch_light_devices = lambda *a, **k: ([moved], None)
+        added, error = sync_devices(store.bridge_store, "http://domoticz.local:8080")
+        self.assertIsNone(error)
+        self.assertEqual(added, 0)
+        self.assertEqual(len(store.bridge_store.lights), 2)
+        self.assertNotIn("domo-999", store.bridge_store.lights)
+
+    def test_pull_keeps_existing_configuration(self):
+        """Pull refreshes connection URLs but never touches user config."""
+        sync_devices(store.bridge_store, "http://domoticz.local:8080")
+        light = store.bridge_store.lights["domo-12"]
+        light.name_override = "Prise Jardin"
+        light.exposed = False  # user hid it from Alexa
+        light.state.on = True
+        old_url = light.on_url
+
+        # Domoticz moved to a new host and the user renamed the device there.
+        renamed = dict(SWITCH_DEVICE, name="Nouvelle")
+        self._module.fetch_light_devices = lambda *a, **k: ([renamed], None)
+        added, error = sync_devices(store.bridge_store, "http://newhost:8080")
+
+        self.assertIsNone(error)
+        self.assertEqual(added, 0)
+        self.assertEqual(light.name_override, "Prise Jardin")  # config kept
+        self.assertFalse(light.exposed)                        # hidden stays hidden
+        self.assertTrue(light.state.on)                        # state kept
+        self.assertEqual(light.name, "Garden Plug")            # name kept (override set)
+        self.assertNotEqual(light.on_url, old_url)             # URLs follow new host
+        self.assertIn("newhost:8080", light.on_url)
 
 
 class TestFetchErrorReasons(unittest.TestCase):

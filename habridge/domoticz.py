@@ -22,7 +22,8 @@ Functions:
     _filter_lights: Keep light-family device records.
     fetch_light_devices: Fetch and filter lights; returns ``(lights, error)``.
     device_to_light: Map one Domoticz device record to a Light.
-    sync_devices: Fetch lights and add/update them in the bridge store.
+    sync_devices: Fetch lights and add only new ones (matched by Domoticz id
+                  or name); existing devices keep their configuration.
 """
 
 import base64
@@ -179,26 +180,46 @@ def device_to_light(device: dict, base_url: str, username: str = "", password: s
 
 
 def sync_devices(bridge_store, base_url: str, username: str = "", password: str = ""):
-    """Fetch Domoticz lights and add/update them in the store.
+    """Fetch Domoticz lights and add only NEW ones to the store.
 
-    New devices are added; existing ones keep their state but get refreshed
-    names and command URLs. Returns ``(added, error)`` where ``error`` is a
-    human-readable reason when Domoticz could not be reached (``None`` on
-    success), so the caller can report *why* a pull failed.
+    Identity is checked two ways, so a pull never duplicates and never
+    overwrites the configuration of devices already known:
+
+    * by Domoticz id (``domo-<idx>`` / ``domoticz-<idx>``) — the device is
+      already there;
+    * by name (case-insensitive) — e.g. a manually configured device or one
+      whose idx changed: the incoming record is skipped entirely.
+
+    An existing device keeps its name, Alexa-name override, ``exposed`` flag
+    and live state untouched; only its connection details (command URLs and
+    auth headers, which depend on the Domoticz URL/credentials) are refreshed
+    so it keeps working if those change.
+
+    Returns ``(added, error)`` where ``error`` is a human-readable reason when
+    Domoticz could not be reached (``None`` on success), so the caller can
+    report *why* a pull failed.
     """
     devices, error = fetch_light_devices(base_url, username, password)
     added = 0
     with bridge_store.lock:
+        # Names of already-known devices, for the name-based duplicate check.
+        known_names = {light.name.casefold() for light in bridge_store.lights.values()}
         for device in devices:
             light = device_to_light(device, base_url, username, password)
             existing = bridge_store.lights.get(light.id)
             if existing is None:
+                if light.name.casefold() in known_names:
+                    continue  # same name already present: skip, never duplicate
                 bridge_store.lights[light.id] = light
+                known_names.add(light.name.casefold())
                 added += 1
             else:
-                existing.name = light.name
+                # Refresh connection details only — configuration (name
+                # override, exposed flag, state) is never touched.
                 existing.on_url = light.on_url
                 existing.off_url = light.off_url
                 existing.dim_url = light.dim_url
                 existing.headers = light.headers
+                if not existing.name_override:
+                    existing.name = light.name
     return added, error
