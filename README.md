@@ -321,6 +321,12 @@ What it does:
   `--no-parity` to keep every switchable device exposed instead
 - old **scene** devices are reported (recreate them natively with *Save
   scene*) and devices missing from Domoticz are listed on stderr
+- the old bridge's **API tokens are recovered**: its `habridge.config`
+  stores the paired-user list encrypted (`PBEWithMD5AndDES`, key from
+  `run.sh`'s `-Dsecurity.key=` or the default readme string); the import
+  decrypts it (pure stdlib DES) and restores the tokens, so already-paired
+  Echos keep working without re-pairing. Point `--old-config` elsewhere if
+  your layout differs
 - the import is idempotent: keeping the flag on just re-applies the names
 
 `deploy/` contains a complete scripted migration for the Raspberry Pi

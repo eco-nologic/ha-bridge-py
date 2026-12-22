@@ -89,6 +89,9 @@ def main(argv=None) -> int:
                              "and hides devices it did not expose (migration feature)")
     parser.add_argument("--no-parity", action="store_true",
                         help="With --import-habridge: keep every switchable device exposed")
+    parser.add_argument("--old-config", default="", metavar="HABRIDGE_CONFIG",
+                        help="With --import-habridge: old ha-bridge.config to recover API "
+                             "tokens from (default: auto-detect next to the device.db)")
     parser.add_argument("--no-ssdp", action="store_true", help="Disable SSDP responder (testing)")
     parser.add_argument("-v", "--verbose", action="store_true", help="Debug logging")
     args = parser.parse_args(argv)
@@ -213,6 +216,31 @@ def main(argv=None) -> int:
             print(f"  not found in Domoticz: {name}", file=sys.stderr)
         for name in summary["scenes"]:
             print(f"  recreate as a native scene: {name}", file=sys.stderr)
+
+        # Recover the old bridge's API tokens so already-paired Echos keep
+        # working instead of getting 401s until they re-pair.
+        old_config = args.old_config
+        if not old_config:
+            db_dir = os.path.dirname(os.path.abspath(args.import_habridge))
+            root = os.path.dirname(db_dir)
+            for candidate in (
+                os.path.join(root, "config", "habridge.config"),
+                os.path.join(db_dir, "habridge.config"),
+            ):
+                if os.path.exists(candidate):
+                    old_config = candidate
+                    break
+        if old_config:
+            from habridge.migration import import_old_users
+            from habridge.persistence import save_tokens
+
+            recovered = import_old_users(store.bridge_store, old_config)
+            if recovered:
+                save_tokens(args.tokens, store.bridge_store.tokens)
+                print(
+                    f"Recovered {len(recovered)} old API token(s) from {old_config}",
+                    file=sys.stderr,
+                )
 
     # Only write the cache when something changed or the file is missing,
     # to keep SD card writes minimal on steady-state boots.

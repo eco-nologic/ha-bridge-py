@@ -19,10 +19,13 @@ Functions:
     old_device_idx: Domoticz idx of an old device entry ("" when absent).
     load_old_devices: Parse the old device.db JSON (list, [] on any error).
     import_old_bridge: Apply an old device.db to the store; returns a summary.
+    import_old_users: Recover the old bridge's Hue API tokens (decrypted
+        from habridge.config securityData) into the store's token registry.
 """
 
 import json
 import logging
+import os
 import re
 
 log = logging.getLogger("habridge.migration")
@@ -98,3 +101,26 @@ def import_old_bridge(bridge_store, path: str, parity: bool = True) -> dict:
         len(imported), hidden, len(missing), len(scenes),
     )
     return summary
+
+
+def import_old_users(bridge_store, config_path: str, runsh_dir: str = "") -> dict:
+    """Recover the old bridge's Hue API tokens into ``bridge_store``.
+
+    The old Java ha-bridge keeps its paired users (the 32-hex tokens the
+    Echos hold) encrypted inside ``habridge.config``; decrypting them lets
+    already-paired apps keep working without re-pairing. Returns
+    ``{token: label}`` (empty when the config is missing or undecryptable).
+    """
+    from .legacy_security import candidate_keys, extract_tokens
+
+    if not runsh_dir:
+        # Default layout: <root>/data/device.db and <root>/config/habridge.config
+        # with <root>/run.sh holding any -Dsecurity.key override.
+        db_dir = os.path.dirname(os.path.abspath(config_path))
+        runsh_dir = os.path.dirname(db_dir)
+    tokens = extract_tokens(config_path, candidate_keys(runsh_dir))
+    if tokens:
+        with bridge_store.lock:
+            bridge_store.tokens.update(tokens)
+        log.info("recovered %d old ha-bridge API token(s)", len(tokens))
+    return tokens
