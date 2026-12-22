@@ -409,29 +409,43 @@ class HueRequestHandler(ManagementHandler):
         self._send(200, payload)
 
     def _update_scene(self, scene_id: str, body: dict) -> None:
-        """Toggle Alexa exposure of a scene (management action).
+        """Rename for Alexa (name override) and/or toggle exposure.
 
-        Hidden scenes stay out of the Hue API listings — like hidden lights —
-        but the web UI keeps showing them and activation still works. The
-        flag persists to scenes.json when a path is configured.
+        Both are management actions persisted to scenes.json when a path is
+        configured. Hidden scenes stay out of the Hue API listings — like
+        hidden lights — but the web UI keeps showing them and activation
+        still works.
         """
         with bridge_store.lock:
             scene = bridge_store.scenes.get(scene_id)
             if scene is None:
                 self._send(404, {"error": f"scene {scene_id} not found"})
                 return
-            if "exposed" not in body:
-                self._send(400, {"error": "nothing to update (send exposed)"})
+            if "name" in body:
+                new_name = str(body.get("name", "") or "").strip()
+                if not new_name:
+                    self._send(400, {"error": "name must be a non-empty string"})
+                    return
+                scene.name_override = new_name
+            if "exposed" in body:
+                scene.exposed = bool(body.get("exposed"))
+            if "name" not in body and "exposed" not in body:
+                self._send(400, {"error": "nothing to update (send name and/or exposed)"})
                 return
-            scene.exposed = bool(body.get("exposed"))
+            success = {}
+            if "name" in body:
+                success[f"/scenes/{scene_id}/name"] = {"value": scene.name_override}
             payload = {
-                "success": {f"/scenes/{scene_id}": {"exposed": scene.exposed}},
+                "success": success,
                 "id": scene.id,
-                "name": scene.name,
+                "name": scene.alexa_name,
+                "source_name": scene.name,
                 "exposed": scene.exposed,
             }
         self._save_scenes()
-        log.info("scene %s updated (exposed=%s)", scene_id, scene.exposed)
+        log.info("scene %s updated (%s)", scene_id,
+                 "name+exposed" if ("name" in body and "exposed" in body)
+                 else ("exposed" if "exposed" in body else "renamed"))
         self._send(200, payload)
 
     def _set_state(self, light_id: str, body: dict) -> None:

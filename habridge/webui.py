@@ -463,17 +463,33 @@ async function refresh() {
   for (const [sid, scene] of Object.entries(status.scenes || {})) {
     const chip = document.createElement("span");
     chip.className = "chip" + (scene.exposed === false ? " hidden-light" : "");
-    chip.innerHTML = `${scene.name} ` +
+    // When renamed for Alexa, hovering the name shows the Domoticz name.
+    const tip = scene.source_name && scene.source_name !== scene.name
+      ? ` title="Domoticz: ${scene.source_name}"` : "";
+    chip.innerHTML = `<span${tip}>${scene.name}</span> ` +
       `<label class="expose" title="Expose to Alexa"><input type="checkbox" data-id="${sid}" class="scene-expose" ${scene.exposed === false ? "" : "checked"}>Expose to Alexa</label>` +
+      `<button class="small" data-act="rename" data-id="${sid}" title="Rename for Alexa">&#9998;</button>` +
       `<button class="small" data-act="run" data-id="${sid}">&#9654;</button>` +
       `<button class="small danger" data-act="del" data-id="${sid}">&#10005;</button>`;
     scenes.appendChild(chip);
   }
   scenes.querySelectorAll("button").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      const id = btn.dataset.id;
       try {
-        if (btn.dataset.act === "run") await put(`/api/${USER}/scenes/${btn.dataset.id}/state`, {});
-        else await api(`/api/${USER}/scenes/${btn.dataset.id}`, { method: "DELETE" });
+        if (btn.dataset.act === "run") {
+          await put(`/api/${USER}/scenes/${id}/state`, {});
+        } else if (btn.dataset.act === "del") {
+          await api(`/api/${USER}/scenes/${id}`, { method: "DELETE" });
+        } else if (btn.dataset.act === "rename") {
+          // Rename for Alexa; the Domoticz name stays the source of truth.
+          const current = status.scenes[id].name;
+          const next = prompt("Name seen by Alexa:", current);
+          if (next === null) return;
+          const trimmed = next.trim();
+          if (!trimmed || trimmed === current) return;
+          await put(`/api/${USER}/scenes/${id}`, { name: trimmed });
+        }
       } catch (e) { $("#msg").textContent = "Scene action failed: " + e.message; }
       refresh();
     });

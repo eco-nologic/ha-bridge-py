@@ -108,7 +108,9 @@ def group_json(group) -> dict:
 def scene_json(scene) -> dict:
     """Hue-style scene payload."""
     return {
-        "name": scene.name,
+        "name": scene.alexa_name,
+        # Management parity with light_json: the Domoticz/source name.
+        "source_name": scene.name,
         "type": "Room",
         "lightstates": {
             lid: {

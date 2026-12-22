@@ -138,6 +138,7 @@ def save_scenes(path: str, bridge_store) -> None:
             {
                 "id": scene.id,
                 "name": scene.name,
+                "name_override": scene.name_override,
                 "states": scene.states,
                 "last_activated": scene.last_activated,
                 "command_url": scene.command_url,
@@ -166,6 +167,7 @@ def load_scenes(path: str) -> list:
                 Scene(
                     id=str(entry.get("id")),
                     name=entry.get("name", "Scene"),
+                    name_override=entry.get("name_override", "") or "",
                     states=entry.get("states", {}) or {},
                     last_activated=entry.get("last_activated", "") or "",
                     command_url=entry.get("command_url", "") or "",

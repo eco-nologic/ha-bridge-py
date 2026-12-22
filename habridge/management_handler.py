@@ -72,7 +72,8 @@ class ManagementHandler(RequestHandler):
                 }
                 for gid, g in bridge_store.groups.items()
             },
-            "scenes": {sid: {"name": s.name, "exposed": s.exposed}
+            "scenes": {sid: {"name": s.alexa_name, "source_name": s.name,
+                             "exposed": s.exposed}
                        for sid, s in bridge_store.scenes.items()},
             "rules": [
                 {"name": r.name, "time": r.time, "days": r.days, "scene": r.scene,

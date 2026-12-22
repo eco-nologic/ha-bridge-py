@@ -89,6 +89,8 @@ class Scene:
 
     id: str
     name: str
+    # Alexa-visible alias; empty falls back to the Domoticz/source name.
+    name_override: str = ""
     # light_id -> {"on": bool, "bri": int, "hue"?: int, "sat"?: int, "ct"?: int}
     states: Dict[str, dict] = field(default_factory=dict)
     last_activated: str = ""
@@ -101,3 +103,8 @@ class Scene:
     # Alexa visibility, like Light.exposed: False keeps the scene out of the
     # Hue API listings; the web UI still sees it and activation still works.
     exposed: bool = True
+
+    @property
+    def alexa_name(self) -> str:
+        """The name Alexa/Hue clients see (override wins, like Light)."""
+        return self.name_override or self.name

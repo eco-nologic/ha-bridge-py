@@ -517,6 +517,43 @@ class TestHueServer(unittest.TestCase):
             server_module.fire_url = original
             store.bridge_store.scenes.pop("domo-scene-5", None)
 
+    def test_scene_rename_for_alexa_keeps_domoticz_name(self):
+        """A scene gets its own Alexa name; the Domoticz name stays the source."""
+        from habridge.models import Scene
+
+        store.bridge_store.scenes["domo-scene-8"] = Scene(
+            id="domo-scene-8", name="Ambiance Diner",
+            command_url="http://domoticz.local:8080/json.htm"
+                        "?type=command&param=switchscene&idx=8&switchcmd=On",
+        )
+        try:
+            # Alexa sees the source name while there is no override.
+            _, scenes = self._request("GET", "/api/testuser/scenes")
+            self.assertEqual(scenes["domo-scene-8"]["name"], "Ambiance Diner")
+
+            # Rename for Alexa: the override wins, the source name persists.
+            status, payload = self._request(
+                "PUT", "/api/testuser/scenes/domo-scene-8", {"name": "Ambiance Diner FR"}
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(payload["name"], "Ambiance Diner FR")
+            self.assertEqual(payload["source_name"], "Ambiance Diner")
+            self.assertEqual(
+                store.bridge_store.scenes["domo-scene-8"].name_override,
+                "Ambiance Diner FR",
+            )
+
+            _, scenes = self._request("GET", "/api/testuser/scenes")
+            self.assertEqual(scenes["domo-scene-8"]["name"], "Ambiance Diner FR")
+            self.assertEqual(scenes["domo-scene-8"]["source_name"], "Ambiance Diner")
+
+            # Empty names are refused.
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                self._request("PUT", "/api/testuser/scenes/domo-scene-8", {"name": "  "})
+            self.assertEqual(ctx.exception.code, 400)
+        finally:
+            store.bridge_store.scenes.pop("domo-scene-8", None)
+
     def test_color_state_triggers_color_url(self):
         """Hue/sat updates substitute values into the light's color URL."""
         light = store.bridge_store.lights["1"]

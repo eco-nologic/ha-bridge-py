@@ -246,7 +246,8 @@ class TestScenePersistence(unittest.TestCase):
         """Saved scenes reload with all fields intact."""
         store.bridge_store.scenes.clear()
         store.bridge_store.scenes["s1"] = Scene(
-            id="s1", name="Welcome", states={"1": {"on": True, "bri": 200, "hue": 100, "sat": 50}}
+            id="s1", name="Welcome", name_override="Salon",
+            states={"1": {"on": True, "bri": 200, "hue": 100, "sat": 50}},
         )
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "scenes.json")
@@ -256,6 +257,8 @@ class TestScenePersistence(unittest.TestCase):
         store.bridge_store.scenes.clear()
         self.assertEqual(len(loaded), 1)
         self.assertEqual(loaded[0].name, "Welcome")
+        self.assertEqual(loaded[0].name_override, "Salon")
+        self.assertEqual(loaded[0].alexa_name, "Salon")
         self.assertEqual(loaded[0].states["1"]["hue"], 100)
 
     def test_roundtrip_exposed(self):
