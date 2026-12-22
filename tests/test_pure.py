@@ -55,7 +55,7 @@ class TestSSDPHelpers(unittest.TestCase):
         response = ssdp.build_response("http://1.2.3.4:80/description.xml", "uuid:ABC")
         self.assertIn(b"HTTP/1.1 200 OK", response)
         self.assertIn(b"LOCATION: http://1.2.3.4:80/description.xml", response)
-        self.assertIn(b"USN: uuid:ABC::urn-schemas-upnp-org:device:basic:1", response)
+        self.assertIn(b"USN: uuid:ABC::urn:schemas-upnp-org:device:basic:1", response)
 
     def test_discovery_event_emitted_and_throttled(self):
         """An answered M-SEARCH surfaces in the event feed, once per IP."""

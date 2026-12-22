@@ -36,11 +36,13 @@ log = logging.getLogger("habridge.ssdp")
 SSDP_MULTICAST_ADDR = "239.255.255.250"
 SSDP_PORT = 1900
 
-# Search targets we answer. Alexa probes for basic:1 and ssdp:all.
+# Search targets we answer. Alexa probes for basic:1 and ssdp:all; some
+# stacks spell the device URN with hyphens, so accept both spellings.
 SEARCH_TARGETS = {
     "ssdp:all",
     "upnp:rootdevice",
     "urn:schemas-upnp-org:device:basic:1",
+    "urn-schemas-upnp-org:device:basic:1",
     "schemas-upnp-org:device:basic:1",
     "urn:schemas-upnp-org:device:wanipconnection:1",
     "urn:schemas-upnp-org:service:wanipconnection:1",
@@ -74,7 +76,7 @@ def build_response(location: str, usn: str, st: str = "urn:schemas-upnp-org:devi
         f"LOCATION: {location}\r\n"
         "SERVER: habridge-py/1.0 UPnP/1.0\r\n"
         f"ST: {st}\r\n"
-        f"USN: {usn}::urn-schemas-upnp-org:device:basic:1\r\n"
+        f"USN: {usn}::urn:schemas-upnp-org:device:basic:1\r\n"
         "\r\n"
     ).encode("utf-8")
 
@@ -89,7 +91,7 @@ def build_alive_notification(location: str, usn: str) -> bytes:
         "SERVER: habridge-py/1.0 UPnP/1.0\r\n"
         f"NT: {usn}\r\n"
         "NTS: ssdp:alive\r\n"
-        f"USN: {usn}::urn-schemas-upnp-org:device:basic:1\r\n"
+        f"USN: {usn}::urn:schemas-upnp-org:device:basic:1\r\n"
         "\r\n"
     ).encode("utf-8")
 
