@@ -103,8 +103,11 @@ TOOLBAR = """<h1>ha-bridge-py <span id="ver" class="meta" style="font-size:0.5em
   <button id="pull">Pull from Domoticz</button>
   <button id="savesScene">Save scene</button>
   <button id="logs">Logs</button>
+  <button id="backup" title="Download a backup of all configuration">Backup</button>
+  <button id="restore" title="Restore configuration from a backup file">Restore</button>
   <span id="msg"></span>
 </div>
+<input id="restore-file" type="file" accept=".json,application/json" hidden>
 """
 
 # Settings section: menu buttons plus the two hidden panels — Domoticz
@@ -615,6 +618,59 @@ $("#savesScene").addEventListener("click", async () => {
     $("#msg").textContent = `Scene "${name.trim()}" saved.`;
   } catch (e) { $("#msg").textContent = "Save scene failed: " + e.message; }
   refresh();
+});
+
+// --- backup / restore (state files as one JSON bundle) ---
+$("#backup").addEventListener("click", async () => {
+  $("#msg").textContent = "Creating backup\u2026";
+  try {
+    const r = await fetch("/admin/backup", { method: "POST" });
+    if (!r.ok) {
+      const j = await r.json().catch(() => null);
+      throw new Error((j && j.error) || ("HTTP " + r.status));
+    }
+    const m = (r.headers.get("Content-Disposition") || "").match(/filename="?([^";]+)"?/);
+    const blob = await r.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = m ? m[1] : "habridge-backup.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    $("#msg").textContent = "Backup downloaded (copy also kept in backups/ on the bridge).";
+  } catch (e) { $("#msg").textContent = "Backup failed: " + e.message; }
+});
+
+$("#restore").addEventListener("click", () => {
+  if (confirm("Restore overwrites the current configuration (tokens, devices, scenes, settings)\n"
+              + "and restarts the bridge. Continue?")) {
+    $("#restore-file").click();
+  }
+});
+
+$("#restore-file").addEventListener("change", async () => {
+  const input = $("#restore-file");
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
+  $("#msg").textContent = "Restoring " + file.name + "\u2026";
+  try {
+    const text = await file.text();
+    const r = await fetch("/admin/restore", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: text,
+    });
+    const j = await r.json().catch(() => null);
+    if (!r.ok) throw new Error((j && j.error) || ("HTTP " + r.status));
+    if (j.restarting) {
+      $("#msg").textContent = "Backup restored \u2014 the bridge is restarting; reload the page in a few seconds.";
+    } else {
+      $("#msg").textContent = "Backup restored (" + ((j.written || []).length)
+        + " file(s)) \u2014 restart the bridge to apply.";
+    }
+  } catch (e) { $("#msg").textContent = "Restore failed: " + e.message; }
 });
 """
 

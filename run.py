@@ -255,6 +255,7 @@ def main(argv=None) -> int:
     advertise_ip = args.advertise_ip or _detect_ip()
 
     httpd = make_server((args.host, args.port))
+    httpd.config_path = args.config
     httpd.devices_path = args.devices
     httpd.scenes_path = args.scenes
     httpd.tokens_path = args.tokens

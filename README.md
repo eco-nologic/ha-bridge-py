@@ -234,6 +234,13 @@ Open `http://<pi-address>/` in a browser:
 - ***Management login*** form: set the user/password that protect the web UI
 - *Pull from Domoticz* button to re-sync and save the device list
 - *Domoticz connection* form to set the server URL / user / password live
+- ***Backup* button**: downloads a single JSON file holding every state file
+  (`config.json`, `tokens.json`, `devices.json`, `scenes.json`,
+  `domoticz.json`, `admin.json`); a copy is also kept in `backups/` on the
+  bridge (the 10 newest are retained)
+- ***Restore* button**: pick a previously downloaded backup file — it
+  overwrites the state files and restarts the bridge (under systemd the
+  restart is automatic; otherwise restart it yourself)
 - JSON status at `/status` (lights, groups, scenes, rules); the Hue-compatible
   API is unchanged
 

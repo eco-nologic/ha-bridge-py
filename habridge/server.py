@@ -20,17 +20,19 @@ import base64
 import hmac
 import json
 import logging
+import os
 import re
+import threading
 import time
 import uuid
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-from . import hue
+from . import backup, hue
 from .backend import apply_changes, fire
 from .domoticz import sync_devices
-from .events import KIND_ALEXA, KIND_DOMOTICZ, events
+from .events import KIND_ALEXA, KIND_DOMOTICZ, KIND_INFO, events
 from .logbuffer import buffer as log_buffer
 from .models import Scene
 from .persistence import (
@@ -195,6 +197,24 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         path = str(getattr(self.server, "tokens_path", "") or "")
         if path:
             save_tokens(path, bridge_store.tokens)
+
+    def _state_paths(self) -> dict:
+        """Map every state-file name to its configured on-disk path."""
+        return {
+            "config.json": str(getattr(self.server, "config_path", "") or ""),
+            "tokens.json": str(getattr(self.server, "tokens_path", "") or ""),
+            "devices.json": str(getattr(self.server, "devices_path", "") or ""),
+            "scenes.json": str(getattr(self.server, "scenes_path", "") or ""),
+            "domoticz.json": str(getattr(self.server, "domoticz_config_path", "") or ""),
+            "admin.json": str(getattr(self.server, "admin_config_path", "") or ""),
+        }
+
+    def _backup_dir(self) -> str:
+        """Backups live in backups/ next to the state files (cwd fallback)."""
+        anchor = (str(getattr(self.server, "devices_path", "") or "")
+                  or str(getattr(self.server, "config_path", "") or ""))
+        base = os.path.dirname(os.path.abspath(anchor)) if anchor else os.getcwd()
+        return os.path.join(base, "backups")
 
     def _require_api_token(self, user: str) -> bool:
         """True when the /api/<token> segment is a known API token.
@@ -447,6 +467,20 @@ class HueRequestHandler(BaseHTTPRequestHandler):
             events.clear()
             self._send(200, {"success": "event feed cleared"})
             return
+        if path == "/admin/backup":
+            if not self._require_auth():
+                return
+            if not self._require_password_changed():
+                return
+            self._backup()
+            return
+        if path == "/admin/restore":
+            if not self._require_auth():
+                return
+            if not self._require_password_changed():
+                return
+            self._restore()
+            return
         match = _SCENE_CREATE_RE.match(path)
         if match:
             if not self._require_auth():
@@ -497,6 +531,83 @@ class HueRequestHandler(BaseHTTPRequestHandler):
                 "error": None,
             },
         )
+
+    def _backup(self) -> None:
+        """Create a state backup on disk and send it to the browser.
+
+        The bundle holds every existing state file as embedded text; it is
+        also kept in backups/ (oldest pruned) so the file survives the
+        download. Management auth applies like for every other route here.
+        """
+        try:
+            bundle = backup.build_bundle(self._state_paths())
+            path = backup.save_backup(bundle, self._backup_dir())
+        except OSError as exc:
+            log.warning("backup failed: %s", exc)
+            self._send(500, {"error": f"backup failed: {exc}"})
+            return
+        filename = os.path.basename(path)
+        log.info("backup created: %s (%d file(s))", path, len(bundle["files"]))
+        events.emit(KIND_INFO, f"Backup created ({filename})")
+        data = json.dumps(bundle, indent=2).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+
+    def _restore(self) -> None:
+        """Apply an uploaded backup bundle over the state files.
+
+        The raw request body is the backup JSON. After the files are written
+        the bridge must restart to pick them up: under systemd the process
+        exits shortly after answering (systemd restarts it), otherwise the
+        response tells the user to restart manually.
+        """
+        try:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            self._send(400, {"error": "empty request body (post the backup file)"})
+            return
+        if length > backup.MAX_BUNDLE_BYTES:
+            self._send(413, {"error": "backup file too large"})
+            return
+        raw = self.rfile.read(length)
+        try:
+            bundle = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            self._send(400, {"error": "not a valid JSON backup file"})
+            return
+        errors = backup.validate_bundle(bundle)
+        if errors:
+            self._send(400, {"error": "invalid backup: " + "; ".join(errors)})
+            return
+        try:
+            written = backup.apply_bundle(bundle, self._state_paths())
+        except OSError as exc:
+            log.warning("restore failed: %s", exc)
+            self._send(500, {"error": f"restore failed: {exc}"})
+            return
+        log.info("restore applied: %s", ", ".join(written))
+        events.emit(KIND_INFO, f"Backup restored ({len(written)} file(s)) - restarting")
+        auto_restart = backup.under_systemd()
+        self._send(200, {
+            "success": "backup restored",
+            "written": written,
+            "restart_required": True,
+            "restarting": auto_restart,
+        })
+        if auto_restart:
+            # Let the response reach the browser, then exit; systemd
+            # (Restart=always) brings the bridge back with the new state.
+            threading.Timer(2.0, lambda: os._exit(0)).start()
 
     def _create_scene(self, body: dict) -> None:
         """Create a scene capturing the current state of all lights."""
