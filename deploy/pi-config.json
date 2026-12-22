@@ -1,0 +1,11 @@
+{
+  "bridge": {
+    "name": "Philips hue",
+    "bridge_id": "2f402f80-da50-11e1-9b23-b827ebb1512e",
+    "serial": "b827ebb1512e",
+    "port": 80
+  },
+  "domoticz": {
+    "url": "http://192.168.0.20:8080"
+  }
+}

@@ -39,8 +39,9 @@ from .models import Light, LightState
 log = logging.getLogger("habridge.domoticz")
 
 # Device Type values across Domoticz versions (old API: "Light"; new API:
-# "Light/Switch", "Lighting 2", "Color Switch" for RGB(W) lights).
-SUPPORTED_TYPES = {"Light", "Light/Switch", "Lighting 2", "Color Switch"}
+# "Light/Switch", "Lighting 2", "Color Switch" for RGB(W) lights; "Lighting 1"
+# and "Lighting 3" are plain/secondary light families seen on real servers).
+SUPPORTED_TYPES = {"Light", "Light/Switch", "Lighting 1", "Lighting 2", "Lighting 3", "Color Switch"}
 # SwitchTypes Alexa can actually toggle (real loads). Everything else —
 # sensors, selectors, push buttons, door contacts — is still imported so it
 # is visible in the web UI, but hidden from Alexa by default (exposed=False).

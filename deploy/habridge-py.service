@@ -1,0 +1,14 @@
+[Unit]
+Description=ha-bridge-py (Hue emulation for Alexa, Domoticz backend)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/ha-bridge-py
+ExecStart=/usr/local/bin/python3.9 /home/pi/ha-bridge-py/run.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
