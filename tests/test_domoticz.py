@@ -20,6 +20,9 @@ Functions:
         test_sync_reports_fetch_error: fetch failure reason surfaces.
         test_pull_never_duplicates_by_id_or_name: id/name match -> no duplicate.
         test_pull_keeps_existing_configuration: config kept, URLs refreshed.
+    TestSyncStates: sync_device_states refreshes known lights from Domoticz.
+        test_sync_refreshes_on_and_bri: Status/Level overwrite stale state.
+        test_sync_skips_unknown_devices_and_reports_error: unknowns ignored.
     TestSyncScenes: sync_scenes mirrors Domoticz scenes into the store.
         test_sync_adds_scenes_with_switchscene_command: scenes added with command.
         test_bridge_native_scenes_untouched: re-sync never touches native scenes.
@@ -55,6 +58,7 @@ from habridge.domoticz import (  # noqa: E402
     device_to_light,
     fetch_scenes,
     scene_command_url,
+    sync_device_states,
     sync_devices,
     sync_scenes,
 )
@@ -472,6 +476,49 @@ class TestSyncScenes(unittest.TestCase):
             "http://domoticz.local:8080/json.htm?type=command&param=switchscene"
             "&idx=7&switchcmd=On",
         )
+
+
+class TestSyncStates(unittest.TestCase):
+    """sync_device_states refreshes known lights from Domoticz reality."""
+
+    def setUp(self):
+        """Start from an empty store and install the fake fetcher."""
+        store.bridge_store.lights.clear()
+        import habridge.domoticz as domoticz_module
+
+        self._original = domoticz_module.fetch_light_devices
+        devices = [d for d in (SWITCH_DEVICE, DIMMER_DEVICE) if d.get("Type") == "Light"]
+        domoticz_module.fetch_light_devices = lambda *a, **k: (devices, None)
+        self._module = domoticz_module
+
+    def tearDown(self):
+        """Restore the real fetch_light_devices."""
+        self._module.fetch_light_devices = self._original
+
+    def test_sync_refreshes_on_and_bri(self):
+        """Status/Level overwrite whatever state the bridge last assumed."""
+        store.bridge_store.add_light(device_to_light(SWITCH_DEVICE, "http://d"))
+        store.bridge_store.add_light(device_to_light(DIMMER_DEVICE, "http://d"))
+        # Stale states: Domoticz says the plug is Off, the dimmer is On at 80.
+        store.bridge_store.lights["domo-12"].state.on = True
+        store.bridge_store.lights["domo-34"].state.on = False
+        store.bridge_store.lights["domo-34"].state.bri = 10
+        synced, error = sync_device_states(store.bridge_store, "http://d")
+        self.assertIsNone(error)
+        self.assertEqual(synced, 2)
+        self.assertFalse(store.bridge_store.lights["domo-12"].state.on)
+        self.assertTrue(store.bridge_store.lights["domo-34"].state.on)
+        self.assertEqual(store.bridge_store.lights["domo-34"].state.bri, 203)
+
+    def test_sync_skips_unknown_devices_and_reports_error(self):
+        """Devices not in the store are ignored; fetch errors surface."""
+        synced, error = sync_device_states(store.bridge_store, "http://d")
+        self.assertEqual(synced, 0)
+        self.assertIsNone(error)
+        self._module.fetch_light_devices = lambda *a, **k: ([], "refused")
+        synced, error = sync_device_states(store.bridge_store, "http://d")
+        self.assertEqual(synced, 0)
+        self.assertEqual(error, "refused")
 
 
 if __name__ == "__main__":

@@ -276,6 +276,13 @@ class HueRequestHandler(ManagementHandler):
                 return
             self._pull()
             return
+        if path == "/sync-states":
+            # One-shot refresh of the real device states, fired by the web UI
+            # right after an admin login (see _sync_states).
+            if not self._require_auth():
+                return
+            self._sync_states()
+            return
         if path == "/upgrade":
             if not self._require_auth():
                 return

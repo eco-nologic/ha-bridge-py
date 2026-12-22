@@ -220,6 +220,7 @@ let domoFilled = false;
 let authFilled = false;
 let logTimer = null;
 let lastStatus = null;      // last /status payload (re-render lights without refetching)
+let stateSynced = false;    // one-shot Domoticz state sync, right after login
 let exposeFilter = "exposed"; // default view: only devices exposed to Alexa
 let devSearch = "";          // search: Alexa name OR Domoticz name OR Domoticz idx
 let viewRows = false;       // false = widgets, true = rows
@@ -451,8 +452,21 @@ $("#dev-search").addEventListener("input", () => {
 # the link window and the settings panels (filled once, never clobbered).
 JS_REFRESH = """
 async function refresh() {
-  const status = await api("/status");
+  let status = await api("/status");
   USER = status.username;
+  // Right after login - the first authenticated render of the page - ask the
+  // bridge to refresh every light's real state from Domoticz once, then
+  // re-read /status so this render already shows the truth. Later polls
+  // never trigger it again.
+  if (!stateSynced) {
+    stateSynced = true;
+    try {
+      await api("/sync-states", { method: "POST" });
+      status = await api("/status");
+    } catch (e) {
+      // Domoticz unreachable: keep the states we already have.
+    }
+  }
   lastStatus = status;
   const ver = [];
   if (status.product_version) ver.push("v" + status.product_version);

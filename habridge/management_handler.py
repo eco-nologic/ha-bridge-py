@@ -19,7 +19,7 @@ import time
 import uuid
 
 from . import backup, hue, update
-from .domoticz import sync_devices, sync_scenes
+from .domoticz import sync_device_states, sync_devices, sync_scenes
 from .events import KIND_ALEXA, KIND_DOMOTICZ, KIND_INFO, events
 from .models import Scene
 from .persistence import save_admin_config, save_domoticz_config
@@ -154,6 +154,31 @@ class ManagementHandler(RequestHandler):
                 "error": None,
             },
         )
+
+    def _sync_states(self) -> None:
+        """Refresh every light's real state from Domoticz (POST /sync-states).
+
+        The web UI fires this once, right after an admin login, so the
+        toggles - and the Alexa state mirrored from them - carry the real
+        loads instead of the last command the bridge happened to send.
+        """
+        cfg = getattr(self.server, "domoticz_cfg", None) or {}
+        url = str(cfg.get("url", "") or "")
+        if not url:
+            self._send(200, {"synced": 0, "error": "no domoticz url configured"})
+            return
+        synced, error = sync_device_states(
+            bridge_store,
+            url,
+            str(cfg.get("username", "") or ""),
+            str(cfg.get("password", "") or ""),
+        )
+        if error is not None:
+            log.warning("State sync failed: %s", error)
+            self._send(200, {"synced": 0, "error": error})
+            return
+        events.emit(KIND_DOMOTICZ, f"Login state sync: {synced} device(s) refreshed")
+        self._send(200, {"synced": synced})
 
     def _upgrade(self) -> None:
         """Compare the installed version with the repo; update + restart.

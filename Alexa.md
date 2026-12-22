@@ -155,6 +155,10 @@ HTTP layer, check identity and wire format first.
 
 ## 7. Operational notes
 
+- **Login state refresh**: right after an admin login the web UI fires
+  `POST /sync-states` once, so the lights the UI (and the Alexa state
+  mirrored from it) carry the real Domoticz state instead of the last
+  command the bridge sent.
 - **Deployment**: `git archive HEAD` → `pscp` → `sudo tar -xf` into
   `/home/pi/ha-bridge-py` → `sudo systemctl restart habridge-py`. The unit
   runs as **root** (port 80) with `Restart=always`.

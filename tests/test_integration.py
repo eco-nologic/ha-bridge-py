@@ -36,6 +36,7 @@ Functions:
         test_native_scene_switch_applies_captured_states: native scene switches apply states.
         test_scene_switch_rename_mirrors_scene: renaming a scene switch renames the scene.
         test_scene_switch_hidden_from_ui_status: /status hides mirrors, Hue API shows them.
+        test_sync_states_route_answers: POST /sync-states is routed and answers.
         test_color_state_triggers_color_url: hue/sat state calls color URL.
         test_put_body_does_not_desync_keepalive: PUT body doesn't break keep-alive.
         test_domoticz_config_update_and_persist: Domoticz config update + save.
@@ -676,6 +677,12 @@ class TestHueServer(unittest.TestCase):
         finally:
             store.bridge_store.scenes.pop("domo-scene-7", None)
             store.sync_scene_lights(store.bridge_store)
+
+    def test_sync_states_route_answers(self):
+        """POST /sync-states is routed (login-time state refresh endpoint)."""
+        status, resp = self._request("POST", "/sync-states", {})
+        self.assertEqual(status, 200)
+        self.assertIn("synced", resp)
 
     def test_color_state_triggers_color_url(self):
         """Hue/sat updates substitute values into the light's color URL."""

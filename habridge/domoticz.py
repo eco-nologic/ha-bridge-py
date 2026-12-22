@@ -237,6 +237,32 @@ def sync_devices(bridge_store, base_url: str, username: str = "", password: str 
     return added, error
 
 
+def sync_device_states(bridge_store, base_url: str, username: str = "", password: str = ""):
+    """Refresh the on/bri of every known light from Domoticz; ``(synced, error)``.
+
+    The bridge never polls devices, so its state drifts whenever something
+    else flips a load (the Domoticz UI, a wall switch, a scene). The web UI
+    fires this once right after an admin login, so the toggles - and the
+    Alexa state mirrored from them - show the real thing. Only lights already
+    in the store are touched, and nothing is written to disk: state is
+    runtime-only by design.
+    """
+    devices, error = fetch_light_devices(base_url, username, password)
+    if error is not None:
+        return 0, error
+    synced = 0
+    with bridge_store.lock:
+        for device in devices:
+            light = bridge_store.lights.get("domo-" + str(device.get("idx")))
+            if light is None:
+                continue
+            fresh = device_to_light(device, base_url, username, password)
+            light.state.on = fresh.state.on
+            light.state.bri = fresh.state.bri
+            synced += 1
+    return synced, None
+
+
 def scene_command_url(base_url: str, idx, switchcmd: str = "On") -> str:
     """Domoticz command URL that activates (switches On) a scene.
 
