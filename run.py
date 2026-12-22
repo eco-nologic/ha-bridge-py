@@ -84,6 +84,12 @@ def main(argv=None) -> int:
     if saved_domoticz.get("url"):
         domoticz = {**domoticz, **saved_domoticz}
 
+    # Error reporting to Domoticz (Setup → Log / notifications) uses these
+    # settings too — keep the reporter pointed at the same connection.
+    from habridge import alerts
+
+    alerts.set_target(domoticz)
+
     # Management login (admin.json); an empty username means auth disabled.
     from habridge.persistence import load_admin_config
 
@@ -207,9 +213,15 @@ def _supervised(argv) -> int:
             return main(argv)
         except KeyboardInterrupt:
             return 130
-        except Exception:
+        except Exception as exc:
             logging.getLogger("habridge").exception(
                 "ha-bridge-py crashed; restarting in %ss", backoff
+            )
+            # Tell Domoticz (Setup → Log / notifications) why we crashed.
+            from habridge import alerts
+
+            alerts.report(
+                f"bridge crashed: {exc!r} — restarting in {backoff}s", key="crash"
             )
             time.sleep(backoff)
             backoff = min(backoff * 2, 30)

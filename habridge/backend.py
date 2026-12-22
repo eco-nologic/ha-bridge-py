@@ -9,6 +9,8 @@ changes under the store lock and fire the network calls afterwards.
 import logging
 import urllib.request
 
+from . import alerts
+
 log = logging.getLogger("habridge.backend")
 
 
@@ -24,6 +26,9 @@ def _request(url: str, method: str, headers: dict, body: str, timeout: float = 5
             return resp.status
     except Exception as exc:  # noqa: BLE001 - backend errors must not crash the bridge
         log.warning("backend call failed for %s: %s", url, exc)
+        # Report to Domoticz (log + notifications) unless Domoticz itself is
+        # unreachable — throttled per URL, so a flapping device stays quiet.
+        alerts.report(f"device command failed: {url} -> {exc}", key=url)
         return None
 
 

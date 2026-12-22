@@ -148,6 +148,7 @@ def save_domoticz_config(path: str, cfg: dict) -> None:
         "url": str(cfg.get("url", "") or ""),
         "username": str(cfg.get("username", "") or ""),
         "password": str(cfg.get("password", "") or ""),
+        "alerts": bool(cfg.get("alerts", True)),
     }
     _atomic_write(path, payload, ".domoticz-")
 
@@ -165,6 +166,7 @@ def load_domoticz_config(path: str) -> dict:
         "url": str(data.get("url", "") or ""),
         "username": str(data.get("username", "") or ""),
         "password": str(data.get("password", "") or ""),
+        "alerts": bool(data.get("alerts", True)),
     }
 
 

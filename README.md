@@ -43,6 +43,11 @@ handshake to break.
 - **Link window**: Hue-style pairing control — *Allow link* opens a 240-second
   window that then closes by itself, *Disable link* closes it at once. Default:
   **link disabled**; pairing is refused (403) while the window is closed
+- **Error reporting to Domoticz**: bridge errors (failing device commands,
+  unexpected crashes) are reported back through Domoticz — a *Setup → Log*
+  Error entry plus your configured notification subsystems (Pushover, mobile
+  apps, ...). Throttled to one alert per problem per 10 minutes; toggle in
+  Settings → Domoticz connection
 - **Management login**: protect the web UI and management endpoints with a
   user/password (HTTP Basic); the Hue API Alexa uses stays open
 - Dimmable, on/off and color light types

@@ -180,7 +180,8 @@ class TestDomoticzConfigPersistence(unittest.TestCase):
             path = os.path.join(directory, "domoticz.json")
             save_domoticz_config(path, {"url": "http://x:8080", "username": "u", "password": "p"})
             loaded = load_domoticz_config(path)
-        self.assertEqual(loaded, {"url": "http://x:8080", "username": "u", "password": "p"})
+        self.assertEqual(loaded, {"url": "http://x:8080", "username": "u",
+                                  "password": "p", "alerts": True})
 
     def test_load_missing(self):
         self.assertEqual(load_domoticz_config("no/such/file.json"), {})

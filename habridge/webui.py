@@ -83,6 +83,7 @@ PAGE = """<!doctype html>
   <div class="row" style="margin-top:0"><label>Server URL</label><input id="domo-url" type="text" placeholder="http://192.168.0.10:8080"></div>
   <div class="row"><label>User</label><input id="domo-user" type="text" autocomplete="off"></div>
   <div class="row"><label>Password</label><input id="domo-pass" type="password" autocomplete="new-password"></div>
+  <div class="row"><label class="expose"><input id="domo-alerts" type="checkbox" checked> Report bridge errors to Domoticz (Setup → Log + notifications)</label></div>
   <div class="row"><button id="domo-save">Save</button><span id="domo-status" class="meta"></span></div>
   <div class="meta" style="margin-top:8px">Saved to domoticz.json and applied immediately — no restart needed.</div>
 </div>
@@ -432,6 +433,7 @@ async function refresh() {
     $("#domo-url").value = domo.url || "";
     $("#domo-user").value = domo.username || "";
     $("#domo-pass").placeholder = domo.password_set ? "(saved - type to replace)" : "";
+    $("#domo-alerts").checked = domo.alerts !== false;
   }
   const auth = status.auth || {};
   if (!authFilled) {
@@ -453,7 +455,8 @@ $("#pull").addEventListener("click", async () => {
 });
 
 $("#domo-save").addEventListener("click", async () => {
-  const body = { url: $("#domo-url").value.trim(), username: $("#domo-user").value.trim() };
+  const body = { url: $("#domo-url").value.trim(), username: $("#domo-user").value.trim(),
+                 alerts: $("#domo-alerts").checked };
   const pass = $("#domo-pass").value;
   if (pass) body.password = pass;
   try {

@@ -209,6 +209,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
                 "url": str(cfg.get("url", "") or ""),
                 "username": str(cfg.get("username", "") or ""),
                 "password_set": bool(cfg.get("password")),
+                "alerts": bool(cfg.get("alerts", True)),
             },
             "auth": {
                 "username": str(auth.get("username", "") or ""),
@@ -261,6 +262,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
                     "url": str(cfg.get("url", "") or ""),
                     "username": str(cfg.get("username", "") or ""),
                     "password_set": bool(cfg.get("password")),
+                    "alerts": bool(cfg.get("alerts", True)),
                 },
             )
             return
@@ -495,12 +497,19 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         password = body.get("password")
         if password:
             cfg["password"] = str(password)
+        if "alerts" in body:
+            cfg["alerts"] = bool(body.get("alerts"))
 
         path = str(getattr(self.server, "domoticz_config_path", "") or "")
         saved = False
         if path:
             save_domoticz_config(path, cfg)
             saved = True
+
+        # Keep the error reporter pointed at the (possibly new) connection.
+        from . import alerts
+
+        alerts.set_target(cfg)
 
         events.emit(KIND_DOMOTICZ, f"Domoticz settings updated for {url}")
         self._send(
@@ -511,6 +520,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
                 "url": url,
                 "username": cfg["username"],
                 "password_set": bool(cfg.get("password")),
+                "alerts": bool(cfg.get("alerts", True)),
             },
         )
 
