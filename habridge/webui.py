@@ -118,8 +118,8 @@ PAGE = """<!doctype html>
 
 <h2>Devices</h2>
 <div class="toolbar" style="margin-bottom:12px">
-  <button class="small active" data-filter="all">All</button>
-  <button class="small" data-filter="exposed">Expose</button>
+  <button class="small" data-filter="all">All</button>
+  <button class="small active" data-filter="exposed">Expose</button>
   <button class="small" data-filter="hidden">Not expose</button>
   <span class="meta" style="margin:0 0 0 10px">Display:</span>
   <button class="small active" data-view="cards" title="Display lights as widgets">Widgets</button>
@@ -148,7 +148,7 @@ let domoFilled = false;
 let authFilled = false;
 let logTimer = null;
 let lastStatus = null;      // last /status payload (re-render lights without refetching)
-let exposeFilter = "all";   // "all" | "exposed" | "hidden"
+let exposeFilter = "exposed"; // default view: only devices exposed to Alexa
 let viewRows = false;       // false = widgets, true = rows
 let linkOpen = false;       // Alexa link window state (server-enforced)
 let linkSecondsLeft = 0;    // countdown, purely cosmetic
