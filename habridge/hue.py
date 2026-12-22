@@ -2,24 +2,51 @@
 
 from .store import bridge_store
 
-HUE_DESCRIPTION = """<?xml version="1.0" encoding="utf-8"?>
+# Byte-compatible with the Philips hue bridge description.xml — and with the
+# old Java ha-bridge template these Echos paired with for years. Alexa
+# validates deviceType/modelName, so the markers must match exactly.
+HUE_DESCRIPTION = """<?xml version="1.0" encoding="UTF-8" ?>
 <root xmlns="urn:schemas-upnp-org:device-1-0">
-  <specVersion><major>1</major><minor>0</minor></specVersion>
-  <URLBase>{urlbase}</URLBase>
-  <device>
-    <deviceType>urn:schemas-upnp-org:device:basic:1</deviceType>
-    <friendlyName>{name}</friendlyName>
-    <manufacturer>Royal Philips Electronics</manufacturer>
-    <manufacturerURL>http://www.meethue.com</manufacturerURL>
-    <modelDescription>Hue bridge</modelDescription>
-    <modelName>Bridge</modelName>
-    <modelNumber>BRIDGE</modelNumber>
-    <UDN>uuid:{uuid}</UDN>
-    <serialNumber>{serial}</serialNumber>
-    <UPC>0000000000</UPC>
-  </device>
+<specVersion>
+<major>1</major>
+<minor>0</minor>
+</specVersion>
+<URLBase>{urlbase}</URLBase>
+<device>
+<deviceType>urn:schemas-upnp-org:device:Basic:1</deviceType>
+<friendlyName>Philips hue ({name})</friendlyName>
+<manufacturer>Royal Philips Electronics</manufacturer>
+<manufacturerURL>http://www.philips.com</manufacturerURL>
+<modelDescription>Philips hue Personal Wireless Lighting</modelDescription>
+<modelName>Philips hue bridge 2015</modelName>
+<modelNumber>BSB002</modelNumber>
+<modelURL>http://www.meethue.com</modelURL>
+<serialNumber>{serial}</serialNumber>
+<UDN>uuid:{uuid}</UDN>
+<presentationURL>index.html</presentationURL>
+<iconList>
+<icon>
+<mimetype>image/png</mimetype>
+<height>48</height>
+<width>48</width>
+<depth>24</depth>
+<url>hue_logo_0.png</url>
+</icon>
+<icon>
+<mimetype>image/png</mimetype>
+<height>120</height>
+<width>120</width>
+<depth>24</depth>
+<url>hue_logo_3.png</url>
+</icon>
+</iconList>
+</device>
 </root>
 """
+
+# Set by run.py at startup so <URLBase> carries the real bridge address,
+# like the Philips firmware does.
+advertised_urlbase = ""
 
 
 def description_xml(urlbase: str = "", name: str = None, uuid: str = None, serial: str = None) -> str:
@@ -27,7 +54,7 @@ def description_xml(urlbase: str = "", name: str = None, uuid: str = None, seria
     name = name or bridge.get("name", "habridge-py")
     uuid = uuid or bridge.get("bridge_id", "221788FFFE000000")
     serial = serial or bridge.get("serial", "C41831FFFE" + str(uuid)[-6:])
-    return HUE_DESCRIPTION.format(urlbase=urlbase, name=name, uuid=uuid, serial=serial)
+    return HUE_DESCRIPTION.format(urlbase=urlbase or advertised_urlbase, name=name, uuid=uuid, serial=serial)
 
 
 def light_json(light) -> dict:

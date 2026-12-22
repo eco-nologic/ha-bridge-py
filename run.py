@@ -23,7 +23,7 @@ import socket
 import sys
 import time
 
-from habridge import store
+from habridge import hue, store
 from habridge.config import load_config
 from habridge.persistence import load_devices, load_scenes, save_devices, save_scenes
 from habridge.server import make_server
@@ -350,11 +350,14 @@ def main(argv=None) -> int:
     httpd.version = _git_version()
     actual_port = httpd.server_address[1]
     location = f"http://{advertise_ip}:{actual_port}/description.xml"
-    usn = f"uuid:{bridge.get('bridge_id', '221788FFFE000000')}"
+    bridge_id = bridge.get("bridge_id", "221788FFFE000000")
+    usn = f"uuid:{bridge_id}"
+    # description.xml carries the real bridge address in <URLBase>, like Philips.
+    hue.advertised_urlbase = f"http://{advertise_ip}:{actual_port}/"
 
     ssdp = None
     if not args.no_ssdp:
-        ssdp = SSDPResponder(location, usn)
+        ssdp = SSDPResponder(location, usn, bridge_id=bridge_id)
         ssdp.start()
 
     scheduler = None

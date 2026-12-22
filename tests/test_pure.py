@@ -51,11 +51,14 @@ class TestSSDPHelpers(unittest.TestCase):
         self.assertFalse(ssdp.matches_search("some:other:target"))
 
     def test_build_response(self):
-        """build_response emits a 200 OK with LOCATION and USN headers."""
-        response = ssdp.build_response("http://1.2.3.4:80/description.xml", "uuid:ABC")
+        """build_response emits the Philips-format 200 OK (LOCATION, USN, ids)."""
+        response = ssdp.build_response("http://1.2.3.4:80/description.xml", "uuid:ABC",
+                                       bridge_id="BRIDGE1")
         self.assertIn(b"HTTP/1.1 200 OK", response)
         self.assertIn(b"LOCATION: http://1.2.3.4:80/description.xml", response)
-        self.assertIn(b"USN: uuid:ABC::urn:schemas-upnp-org:device:basic:1", response)
+        self.assertIn(b"USN: uuid:ABC\r\n", response)
+        self.assertIn(b"hue-bridgeid: BRIDGE1\r\n", response)
+        self.assertIn(b"SERVER: FreeRTOS/6.0.5, UPnP/1.0, IpBridge/1.17.0", response)
 
     def test_discovery_event_emitted_and_throttled(self):
         """An answered M-SEARCH surfaces in the event feed, once per IP."""
@@ -107,7 +110,8 @@ class TestHuePayloads(unittest.TestCase):
         """description_xml keeps the Philips Bridge markers Alexa checks."""
         xml = hue.description_xml()
         self.assertIn("Royal Philips Electronics", xml)
-        self.assertIn("<modelName>Bridge</modelName>", xml)
+        self.assertIn("<modelName>Philips hue bridge 2015</modelName>", xml)
+        self.assertIn("<deviceType>urn:schemas-upnp-org:device:Basic:1</deviceType>", xml)
 
 
 if __name__ == "__main__":

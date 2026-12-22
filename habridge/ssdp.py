@@ -67,33 +67,52 @@ def matches_search(st: str) -> bool:
     return st.strip().strip('"').lower() in SEARCH_TARGETS
 
 
-def build_response(location: str, usn: str, st: str = "urn:schemas-upnp-org:device:basic:1") -> bytes:
-    """Build the raw bytes of a unicast 200 OK M-SEARCH response."""
-    return (
-        "HTTP/1.1 200 OK\r\n"
-        "CACHE-CONTROL: max-age=1800\r\n"
-        "EXT:\r\n"
-        f"LOCATION: {location}\r\n"
-        "SERVER: habridge-py/1.0 UPnP/1.0\r\n"
-        f"ST: {st}\r\n"
-        f"USN: {usn}::urn:schemas-upnp-org:device:basic:1\r\n"
-        "\r\n"
-    ).encode("utf-8")
+def build_response(location: str, usn: str, st: str = "urn:schemas-upnp-org:device:basic:1",
+                   usn_value: str = "", bridge_id: str = "") -> bytes:
+    """Build the raw bytes of a unicast 200 OK M-SEARCH response.
+
+    Mirrors the Philips/IpBridge wire format the Echos accept (the old Java
+    ha-bridge proved this exact shape pairs with Alexa): HOST header, the
+    FreeRTOS SERVER string, a hue-bridgeid header and a bare-UUID USN.
+    """
+    lines = [
+        "HTTP/1.1 200 OK",
+        f"HOST: {SSDP_MULTICAST_ADDR}:{SSDP_PORT}",
+        "CACHE-CONTROL: max-age=100",
+        "EXT:",
+        "SERVER: FreeRTOS/6.0.5, UPnP/1.0, IpBridge/1.17.0",
+    ]
+    if bridge_id:
+        lines.append(f"hue-bridgeid: {bridge_id}")
+    lines += [
+        f"ST: {st}",
+        f"USN: {usn_value or usn}",
+        f"LOCATION: {location}",
+        "",
+        "",
+    ]
+    return "\r\n".join(lines).encode("utf-8")
 
 
-def build_alive_notification(location: str, usn: str) -> bytes:
+def build_alive_notification(location: str, usn: str, bridge_id: str = "") -> bytes:
     """Build the raw bytes of an ssdp:alive multicast notification."""
-    return (
-        "NOTIFY * HTTP/1.1\r\n"
-        f"HOST: {SSDP_MULTICAST_ADDR}:{SSDP_PORT}\r\n"
-        "CACHE-CONTROL: max-age=1800\r\n"
-        f"LOCATION: {location}\r\n"
-        "SERVER: habridge-py/1.0 UPnP/1.0\r\n"
-        f"NT: {usn}\r\n"
-        "NTS: ssdp:alive\r\n"
-        f"USN: {usn}::urn:schemas-upnp-org:device:basic:1\r\n"
-        "\r\n"
-    ).encode("utf-8")
+    lines = [
+        "NOTIFY * HTTP/1.1",
+        f"HOST: {SSDP_MULTICAST_ADDR}:{SSDP_PORT}",
+        "CACHE-CONTROL: max-age=100",
+        "SERVER: FreeRTOS/6.0.5, UPnP/1.0, IpBridge/1.17.0",
+        "NTS: ssdp:alive",
+    ]
+    if bridge_id:
+        lines.append(f"hue-bridgeid: {bridge_id}")
+    lines += [
+        f"NT: {usn}",
+        f"USN: {usn}",
+        f"LOCATION: {location}",
+        "",
+        "",
+    ]
+    return "\r\n".join(lines).encode("utf-8")
 
 
 def _interface_ipv4(name: str) -> str:
@@ -150,12 +169,14 @@ def _join_multicast(sock: socket.socket) -> None:
 class SSDPResponder(threading.Thread):
     """Listens for M-SEARCH probes and answers them with our LOCATION."""
 
-    def __init__(self, location: str, usn: str, bind_port: int = SSDP_PORT,
+    def __init__(self, location: str, usn: str, bridge_id: str = "",
+                 bind_port: int = SSDP_PORT,
                  announce_interval: int = 60, discovery_throttle: int = 60):
         """Store responder config and initialise throttle/stop state."""
         super().__init__(daemon=True)
         self.location = location
         self.usn = usn
+        self.bridge_id = bridge_id
         self.bind_port = bind_port
         self.announce_interval = announce_interval
         # Minimum seconds between "discovery probe" events per source IP, so a
@@ -216,10 +237,25 @@ class SSDPResponder(threading.Thread):
         if not message.upper().startswith("M-SEARCH"):
             return
         headers = parse_headers(message)
-        if not matches_search(headers.get("st", "")):
+        st = headers.get("st", "")
+        if not matches_search(st):
             return
+        # Answer like the Philips firmware: bare-UUID USN for basic:1/uuid
+        # probes, ::upnp:rootdevice suffix for rootdevice probes.
+        st_key = st.strip().strip('"').lower()
+        if st_key == "upnp:rootdevice":
+            response = build_response(self.location, self.usn, "upnp:rootdevice",
+                                      usn_value=f"{self.usn}::upnp:rootdevice",
+                                      bridge_id=self.bridge_id)
+        elif st_key.startswith("uuid:"):
+            response = build_response(self.location, self.usn, st.strip().strip('"'),
+                                      bridge_id=self.bridge_id)
+        else:
+            response = build_response(self.location, self.usn,
+                                      "urn:schemas-upnp-org:device:basic:1",
+                                      bridge_id=self.bridge_id)
         try:
-            self._sock.sendto(build_response(self.location, self.usn), addr)
+            self._sock.sendto(response, addr)
         except OSError as exc:
             log.warning("failed to send SSDP response: %s", exc)
             return
@@ -246,7 +282,7 @@ class SSDPResponder(threading.Thread):
         if not self._sock:
             return
         try:
-            self._sock.sendto(build_alive_notification(self.location, self.usn), (SSDP_MULTICAST_ADDR, SSDP_PORT))
+            self._sock.sendto(build_alive_notification(self.location, self.usn, self.bridge_id), (SSDP_MULTICAST_ADDR, SSDP_PORT))
         except OSError:
             pass
 

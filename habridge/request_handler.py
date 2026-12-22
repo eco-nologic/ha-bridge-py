@@ -50,7 +50,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         """Send an HTTP response; dicts/lists are JSON-encoded automatically."""
         if isinstance(body, (dict, list)):
             body = json.dumps(body)
-        data = body.encode("utf-8")
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        data = body
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))

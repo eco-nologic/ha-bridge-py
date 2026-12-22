@@ -24,6 +24,7 @@ Functions:
 """
 
 import logging
+import os
 import re
 import time
 from datetime import datetime
@@ -40,6 +41,14 @@ from .store import bridge_store
 from .webui import render_page
 
 log = logging.getLogger("habridge.server")
+
+# iconList artwork referenced by description.xml (the same PNGs the old
+# Java bridge and real Hue bridges serve; extracted from the Java jar).
+_STATIC_FILES = {
+    "/hue_logo_0.png": ("hue_logo_0.png", "image/png"),
+    "/hue_logo_3.png": ("hue_logo_3.png", "image/png"),
+    "/favicon.ico": ("favicon.ico", "image/x-icon"),
+}
 
 _API_RE = re.compile(r"^/api/([^/]+)(/.*)?$")
 _LIGHT_RE = re.compile(r"^/lights/([^/]+)$")
@@ -101,10 +110,21 @@ class HueRequestHandler(ManagementHandler):
 
         # Bridge description XML — like a real Hue bridge, served without auth.
         if path in ("/description.xml", "/desc.xml"):
-            self._send(200, hue.description_xml(), "application/xml")
+            self._send(200, hue.description_xml(), "application/xml; charset=utf-8")
             return
 
-        if path == "/":
+        # iconList artwork and favicon — served like on a real bridge.
+        if path in _STATIC_FILES:
+            fname, ctype = _STATIC_FILES[path]
+            asset = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", fname)
+            try:
+                with open(asset, "rb") as fh:
+                    self._send(200, fh.read(), ctype)
+            except OSError:
+                self._send(404, {"error": "not found"})
+            return
+
+        if path in ("/", "/index.html"):
             if not self._require_auth():
                 return
             self._send(200, render_page(), "text/html; charset=utf-8")

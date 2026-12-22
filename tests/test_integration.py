@@ -129,6 +129,7 @@ class TestHueServer(unittest.TestCase):
         with urllib.request.urlopen(url, timeout=5) as response:
             body = response.read().decode("utf-8")
         self.assertIn("Royal Philips Electronics", body)
+        self.assertIn("Philips hue bridge 2015", body)
 
     def test_put_on_triggers_backend(self):
         """Turning the light on calls the backend's on URL."""
