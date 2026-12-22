@@ -43,6 +43,25 @@ def _detect_ip() -> str:
         return "127.0.0.1"
 
 
+def _git_version() -> str:
+    """Return the short git commit hash of the checkout, or "" when unknown.
+
+    Used for the startup banner and /status so an install can be matched
+    against a GitHub commit (deploy/update.sh pulls these).
+    """
+    import subprocess
+
+    try:
+        repo = os.path.dirname(os.path.abspath(__file__))
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=repo, capture_output=True, text=True, timeout=5,
+        )
+        return out.stdout.strip() if out.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def main(argv=None) -> int:
     """Run one full bridge lifetime: load config, sync Domoticz, serve HTTP."""
     parser = argparse.ArgumentParser(description="ha-bridge-py: Hue-emulating Alexa bridge")
@@ -202,6 +221,7 @@ def main(argv=None) -> int:
     httpd.admin_auth = admin_auth
     httpd.admin_config_path = args.admin_config
     httpd.rules = rules
+    httpd.version = _git_version()
     actual_port = httpd.server_address[1]
     location = f"http://{advertise_ip}:{actual_port}/description.xml"
     usn = f"uuid:{bridge.get('bridge_id', '221788FFFE000000')}"
@@ -219,6 +239,8 @@ def main(argv=None) -> int:
         scheduler.start()
 
     print(f"ha-bridge-py listening on {args.host}:{actual_port}")
+    if httpd.version:
+        print(f"Version:        {httpd.version}")
     print(f"Web UI:         http://{advertise_ip}:{actual_port}/")
     print(f"SSDP LOCATION:  {location}")
     print(

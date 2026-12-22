@@ -283,6 +283,7 @@ class HueRequestHandler(BaseHTTPRequestHandler):
         link_left = max(0, int(getattr(self.server, "link_until", 0.0) - time.monotonic()))
         return {
             "name": bridge_store.bridge.get("name", "habridge-py"),
+            "version": str(getattr(self.server, "version", "") or ""),
             "username": bridge_store.username,
             "link": {
                 "open": link_left > 0,

@@ -359,6 +359,24 @@ carry a token the bridge has issued.
   (Domoticz settings, admin login, scenes management) stay on Basic auth and
   are not affected.
 
+## Updating
+
+An install is a git clone of this repository, so updating is one command on
+the device:
+
+```bash
+sudo bash /home/pi/ha-bridge-py/deploy/update.sh
+```
+
+It pulls `main` (fast-forward only), restarts the service when the code
+changed, and health-checks `description.xml`. Runtime state — `config.json`,
+`devices.json`, `admin.json`, `domoticz.json`, `tokens.json`, `scenes.json` —
+is git-ignored and never touched by an update.
+
+The current version is the short git hash: shown in the startup banner, in
+`/status` (`version`), and next to the title in the web UI — match it against
+the GitHub history to know exactly what is running.
+
 ## Automatic restart on crash
 
 Two layers, so the bridge comes back no matter how it runs:

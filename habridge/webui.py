@@ -97,7 +97,7 @@ BODY_START = """</style>
 
 # Page title and the main toolbar (Pull from Domoticz / Save scene / Logs)
 # with the status message span.
-TOOLBAR = """<h1>ha-bridge-py</h1>
+TOOLBAR = """<h1>ha-bridge-py <span id="ver" class="meta" style="font-size:0.5em;font-weight:400"></span></h1>
 <div id="mustchange" hidden style="background:#8a1f1f;color:#fff;padding:10px 14px;border-radius:8px;margin:0 0 12px;font-weight:600">&#9888; Default login in use (admin / admin) — change the password now: Settings &rarr; Management login.</div>
 <div class="toolbar">
   <button id="pull">Pull from Domoticz</button>
@@ -450,6 +450,7 @@ async function refresh() {
   const status = await api("/status");
   USER = status.username;
   lastStatus = status;
+  $("#ver").textContent = status.version ? "@" + status.version : "";
 
   // --- scenes ---
   const scenes = $("#scenes");

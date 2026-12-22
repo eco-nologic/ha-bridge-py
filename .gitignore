@@ -11,6 +11,8 @@ devices.json
 scenes.json
 domoticz.json
 admin.json
+tokens.json
+config.json
 *.log
 
 # Smoke-test state files (local development only)
