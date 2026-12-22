@@ -1,5 +1,7 @@
 """Hue-compatible descriptions and JSON payloads."""
 
+import hashlib
+
 from .store import bridge_store
 
 # Byte-compatible with the Philips hue bridge description.xml — and with the
@@ -49,11 +51,27 @@ HUE_DESCRIPTION = """<?xml version="1.0" encoding="UTF-8" ?>
 advertised_urlbase = ""
 
 
+# The standard Philips UDN prefix every Hue bridge UUID starts with.
+HUE_UDN_PREFIX = "2f402f80-da50-11e1-9b23-"
+
+
+def udn_uuid(bridge: dict) -> str:
+    """The bridge UDN UUID: Philips prefix + the MAC-derived serial.
+
+    A real Hue bridge builds this from its MAC; the SSDP USN and the
+    description.xml <UDN> must carry the same value.
+    """
+    serial = str(bridge.get("serial") or "").replace(":", "").lower()
+    if len(serial) != 12 or not all(c in "0123456789abcdef" for c in serial):
+        serial = "001788000000"
+    return HUE_UDN_PREFIX + serial
+
+
 def description_xml(urlbase: str = "", name: str = None, uuid: str = None, serial: str = None) -> str:
     bridge = bridge_store.bridge
     name = name or bridge.get("name", "habridge-py")
-    uuid = uuid or bridge.get("bridge_id", "221788FFFE000000")
-    serial = serial or bridge.get("serial", "C41831FFFE" + str(uuid)[-6:])
+    serial = str(serial or bridge.get("serial") or "").replace(":", "").lower() or "001788000000"
+    uuid = uuid or udn_uuid(bridge)
     return HUE_DESCRIPTION.format(urlbase=urlbase or advertised_urlbase, name=name, uuid=uuid, serial=serial)
 
 
@@ -99,7 +117,11 @@ def light_json(light) -> dict:
     return {
         "state": state,
         "name": light.alexa_name,
-        "uniqueid": light.uniqueid,
+        # MAC-shaped uniqueid: Alexa's Hue skill rejects plain-integer ids
+        # (broke discovery for one emulator author); pointsymbol:{} helped
+        # one older implementation when discovery failed.
+        "uniqueid": mac_uniqueid(light.id),
+        "pointsymbol": {},
         "manufacturername": "Philips",
         **meta,
     }
@@ -116,6 +138,18 @@ def admin_light_json(light) -> dict:
     payload["source_name"] = light.name
     payload["exposed"] = light.exposed
     return payload
+
+
+def mac_uniqueid(light_id: str) -> str:
+    """Stable MAC-style uniqueid (aa:bb:cc:dd:ee:ff:00:11-xx) for a light.
+
+    Derived from the light id, so it is unique, collision-resistant and
+    never changes — the id-to-device map the spec wants persisted is the
+    light store itself.
+    """
+    digest = hashlib.sha1(light_id.encode("utf-8")).digest()
+    head = ":".join(f"{b:02x}" for b in digest[:6])
+    return f"{head}:00:11-{digest[6]:02x}"
 
 
 def public_light_id(internal_id: str) -> str:
@@ -218,4 +252,7 @@ def config_json(bridge: dict) -> dict:
         "factorynew": False,
         "linkbutton": True,
         "UTC": "2024-01-01T00:00:00Z",
+        # Paired apps, like a real bridge reports them.
+        "whitelist": {str(t): {"name": str(lab) if lab else "hue"}
+                      for t, lab in bridge_store.tokens.items()},
     }

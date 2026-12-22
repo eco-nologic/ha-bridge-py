@@ -9,10 +9,15 @@ Functions:
         test_parse_headers: M-SEARCH headers parse to lowercase keys.
         test_matches_search: ST matching for basic:1 and ssdp:all.
         test_build_response: SSDP response contains status, LOCATION, USN.
+        test_ssdp_basic_search_full_usn: basic:1 searches get the capital-B
+            ST + full USN suffix (what current Echos accept).
         test_discovery_event_emitted_and_throttled: answered probes appear
             in the event feed once per IP.
     TestHuePayloads: tests for hue payload builders.
         test_light_json_defaults: light JSON mirrors the Philips wire format.
+        test_normalize_identity: one MAC-derived identity (config.py).
+        test_udn_uuid_from_serial: the UDN UUID = Philips prefix + serial.
+        test_light_uniqueid_mac_format: uniqueids are MAC-shaped + stable.
         test_light_json_color: color lights carry the LCT015 color shape.
         test_alexa_name_override: name_override wins as "name"; the admin
             payload keeps source_name/exposed for the web UI.
@@ -63,6 +68,31 @@ class TestSSDPHelpers(unittest.TestCase):
         self.assertIn(b"USN: uuid:ABC\r\n", response)
         self.assertIn(b"hue-bridgeid: BRIDGE1\r\n", response)
         self.assertIn(b"SERVER: FreeRTOS/6.0.5, UPnP/1.0, IpBridge/1.17.0", response)
+
+    def test_ssdp_basic_search_full_usn(self):
+        """basic:1 searches get the capital-B ST + full USN suffix."""
+        responder = ssdp.SSDPResponder(
+            "http://1.2.3.4/description.xml",
+            "uuid:2f402f80-da50-11e1-9b23-aabbccddeeff",
+            bridge_id="AABBCCFFFEAABBCCDDEEFF",
+        )
+        sent = []
+
+        class FakeSock:
+            def sendto(self, data, addr):
+                sent.append(data)
+
+        responder._sock = FakeSock()
+        probe = (b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
+                 b"ST: urn:schemas-upnp-org:device:basic:1\r\n\r\n")
+        responder._handle(probe, ("192.168.1.50", 51234))
+        self.assertEqual(len(sent), 1)
+        self.assertIn(b"ST: urn:schemas-upnp-org:device:Basic:1\r\n", sent[0])
+        self.assertIn(
+            b"USN: uuid:2f402f80-da50-11e1-9b23-aabbccddeeff"
+            b"::urn:schemas-upnp-org:device:Basic:1\r\n",
+            sent[0],
+        )
 
     def test_discovery_event_emitted_and_throttled(self):
         """An answered M-SEARCH surfaces in the event feed, once per IP."""
@@ -143,6 +173,44 @@ class TestHuePayloads(unittest.TestCase):
         finally:
             store_mod.bridge_store.lights.clear()
             store_mod.bridge_store.lights.update(saved)
+
+    def test_normalize_identity(self):
+        """One MAC-derived identity; the placeholder MAC yields to a serial."""
+        from habridge.config import normalize_identity
+
+        bridge = {"mac": "00:17:88:00:00:00", "serial": "b827ebb1512e",
+                  "bridge_id": "2f402f80-da50-11e1-9b23-b827ebb1512e"}
+        normalize_identity(bridge)
+        self.assertEqual(bridge["mac"], "b8:27:eb:b1:51:2e")
+        self.assertEqual(bridge["serial"], "b827ebb1512e")
+        self.assertEqual(bridge["bridge_id"], "B827EBFFFEB1512E")
+
+        fresh = {"mac": "00:17:88:00:00:00"}
+        normalize_identity(fresh)
+        self.assertEqual(fresh["bridge_id"], "001788FFFE000000")
+        self.assertEqual(fresh["serial"], "001788000000")
+
+    def test_udn_uuid_from_serial(self):
+        """The UDN UUID is the Philips prefix + the MAC-derived serial."""
+        self.assertEqual(
+            hue.udn_uuid({"serial": "b827ebb1512e"}),
+            "2f402f80-da50-11e1-9b23-b827ebb1512e",
+        )
+        self.assertEqual(
+            hue.udn_uuid({}),
+            "2f402f80-da50-11e1-9b23-001788000000",
+        )
+
+    def test_light_uniqueid_mac_format(self):
+        """uniqueids are MAC-shaped, stable per light id, distinct per light."""
+        import re
+
+        first = hue.light_json(Light(id="domo-587", name="x"))["uniqueid"]
+        again = hue.light_json(Light(id="domo-587", name="y"))["uniqueid"]
+        other = hue.light_json(Light(id="domo-8", name="x"))["uniqueid"]
+        self.assertEqual(first, again)
+        self.assertNotEqual(first, other)
+        self.assertRegex(first, r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}:00:11-[0-9a-f]{2}$")
 
     def test_description_xml_contains_hue_markers(self):
         """description_xml keeps the Philips Bridge markers Alexa checks."""

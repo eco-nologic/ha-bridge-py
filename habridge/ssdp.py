@@ -73,7 +73,8 @@ def build_response(location: str, usn: str, st: str = "urn:schemas-upnp-org:devi
 
     Mirrors the Philips/IpBridge wire format the Echos accept (the old Java
     ha-bridge proved this exact shape pairs with Alexa): HOST header, the
-    FreeRTOS SERVER string, a hue-bridgeid header and a bare-UUID USN.
+    FreeRTOS SERVER string, a hue-bridgeid header and a USN (bare, or with
+    the ::ST suffix the real firmware uses for basic:1/rootdevice probes).
     """
     lines = [
         "HTTP/1.1 200 OK",
@@ -240,8 +241,8 @@ class SSDPResponder(threading.Thread):
         st = headers.get("st", "")
         if not matches_search(st):
             return
-        # Answer like the Philips firmware: bare-UUID USN for basic:1/uuid
-        # probes, ::upnp:rootdevice suffix for rootdevice probes.
+        # Answer like the Philips firmware: full USN suffix for basic:1 and
+        # rootdevice probes, bare USN echoed for uuid probes.
         st_key = st.strip().strip('"').lower()
         if st_key == "upnp:rootdevice":
             response = build_response(self.location, self.usn, "upnp:rootdevice",
@@ -251,8 +252,12 @@ class SSDPResponder(threading.Thread):
             response = build_response(self.location, self.usn, st.strip().strip('"'),
                                       bridge_id=self.bridge_id)
         else:
-            response = build_response(self.location, self.usn,
-                                      "urn:schemas-upnp-org:device:basic:1",
+            # Real Philips bridges answer basic:1 searches with a capital-B
+            # ST and the full USN suffix — HA PR #166156: that exact shape
+            # is what current Echos accept.
+            st_basic = "urn:schemas-upnp-org:device:Basic:1"
+            response = build_response(self.location, self.usn, st_basic,
+                                      usn_value=f"{self.usn}::{st_basic}",
                                       bridge_id=self.bridge_id)
         try:
             self._sock.sendto(response, addr)

@@ -350,8 +350,12 @@ def main(argv=None) -> int:
     httpd.version = _git_version()
     actual_port = httpd.server_address[1]
     location = f"http://{advertise_ip}:{actual_port}/description.xml"
-    bridge_id = bridge.get("bridge_id", "221788FFFE000000")
-    usn = f"uuid:{bridge_id}"
+    # Hue-style identity: the SSDP USN carries the Philips UDN UUID while
+    # the hue-bridgeid header carries the 16-hex bridgeid — a real bridge
+    # keeps both consistent with description.xml and /api/config.
+    bridge_id = str(bridge.get("bridge_id") or "221788FFFE000000")
+    usn = f"uuid:{hue.udn_uuid(bridge)}"
+    bridge["ip_address"] = f"{advertise_ip}:{actual_port}"  # /api/config reports ip:port
     # description.xml carries the real bridge address in <URLBase>, like Philips.
     hue.advertised_urlbase = f"http://{advertise_ip}:{actual_port}/"
 

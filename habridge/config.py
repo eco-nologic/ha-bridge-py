@@ -2,6 +2,9 @@
 
 Functions:
     load_config: Parse a JSON config file into bridge/lights/domoticz/groups/rules.
+    normalize_identity: Derive one MAC-consistent Philips identity (mac,
+        serial, bridge_id) so every surface tells the Echo the same story.
+    _is_mac_hex: True for a bare 12-hex-digit MAC.
 """
 
 import json
@@ -18,6 +21,33 @@ DEFAULT_BRIDGE: Dict[str, object] = {
     "port": 80,
 }
 
+# The built-in placeholder MAC — a real 12-hex serial in the config wins.
+PLACEHOLDER_MAC_HEX = "001788000000"
+
+
+def _is_mac_hex(value: str) -> bool:
+    """True for a bare 12-hex-digit MAC (no separators)."""
+    return len(value) == 12 and all(c in "0123456789abcdef" for c in value)
+
+
+def normalize_identity(bridge: Dict[str, object]) -> Dict[str, object]:
+    """Derive one MAC-consistent Philips identity, like a real bridge.
+
+    serialNumber = the MAC without separators; bridgeid = the MAC with
+    FFFE inserted after the first half, uppercase. The UDN UUID (hue.py)
+    and the SSDP hue-bridgeid derive from these, so SSDP, description.xml
+    and /api/config all tell the Echo the same story. A UUID-shaped or
+    missing bridge_id in the config file is replaced.
+    """
+    mac_hex = str(bridge.get("mac") or "").replace(":", "").replace("-", "").lower()
+    if not _is_mac_hex(mac_hex) or mac_hex == PLACEHOLDER_MAC_HEX:
+        serial = str(bridge.get("serial") or "").replace(":", "").lower()
+        mac_hex = serial if _is_mac_hex(serial) else PLACEHOLDER_MAC_HEX
+    bridge["mac"] = ":".join(mac_hex[i:i + 2] for i in range(0, 12, 2))
+    bridge["serial"] = mac_hex
+    bridge["bridge_id"] = (mac_hex[:6] + "FFFE" + mac_hex[6:]).upper()
+    return bridge
+
 
 def load_config(path: str) -> Tuple[Dict[str, object], List[Light], Dict[str, object], List[Group], List[Rule]]:
     """Parse ``path`` and return ``(bridge, lights, domoticz, groups, rules)``.
@@ -31,6 +61,7 @@ def load_config(path: str) -> Tuple[Dict[str, object], List[Light], Dict[str, ob
     # Start from built-in defaults, then overlay whatever the file provides.
     bridge = dict(DEFAULT_BRIDGE)
     bridge.update(raw.get("bridge", {}))
+    normalize_identity(bridge)
     domoticz = raw.get("domoticz", {}) or {}
 
     lights: List[Light] = []
