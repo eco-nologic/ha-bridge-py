@@ -44,15 +44,24 @@ def _detect_ip() -> str:
 
 
 def _git_version() -> str:
-    """Return the short git commit hash of the checkout, or "" when unknown.
+    """Return the installed version string, or "" when unknown.
 
+    Tarball installs (deploy/update.sh) record the commit hash in
+    ``.deploy-version``; git checkouts fall back to ``git rev-parse``.
     Used for the startup banner and /status so an install can be matched
-    against a GitHub commit (deploy/update.sh pulls these).
+    against the GitHub history.
     """
+    repo = os.path.dirname(os.path.abspath(__file__))
+    try:
+        with open(os.path.join(repo, ".deploy-version"), "r", encoding="utf-8") as fh:
+            version = fh.read().strip()
+        if version:
+            return version[:12]
+    except OSError:
+        pass
     import subprocess
 
     try:
-        repo = os.path.dirname(os.path.abspath(__file__))
         out = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
             cwd=repo, capture_output=True, text=True, timeout=5,
