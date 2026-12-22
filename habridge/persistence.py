@@ -140,6 +140,8 @@ def save_scenes(path: str, bridge_store) -> None:
                 "name": scene.name,
                 "states": scene.states,
                 "last_activated": scene.last_activated,
+                "command_url": scene.command_url,
+                "command_headers": scene.command_headers,
             }
             for scene in bridge_store.scenes.values()
         ],
@@ -165,6 +167,8 @@ def load_scenes(path: str) -> list:
                     name=entry.get("name", "Scene"),
                     states=entry.get("states", {}) or {},
                     last_activated=entry.get("last_activated", "") or "",
+                    command_url=entry.get("command_url", "") or "",
+                    command_headers=entry.get("command_headers", {}) or {},
                 )
             )
         except (KeyError, TypeError, ValueError):

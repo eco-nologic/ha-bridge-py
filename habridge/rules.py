@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from .backend import apply_changes, fire
+from .backend import apply_changes, fire, fire_url
 
 log = logging.getLogger("habridge.rules")
 
@@ -109,6 +109,8 @@ def should_fire(rule: Rule, now: datetime, fired: set) -> bool:
 def apply_rule(rule: Rule, bridge_store) -> None:
     """Apply a rule (scene activation or per-light actions) and fire backends."""
     urls = []
+    command_url = ""
+    command_headers = {}
     with bridge_store.lock:
         if rule.scene:
             scene = bridge_store.scenes.get(rule.scene)
@@ -116,7 +118,12 @@ def apply_rule(rule: Rule, bridge_store) -> None:
                 log.warning("Rule %r references unknown scene %r", rule.name, rule.scene)
                 return
             scene.last_activated = datetime.now().isoformat(timespec="seconds")
-            targets = [(lid, changes) for lid, changes in scene.states.items()]
+            command_url = scene.command_url
+            command_headers = scene.command_headers
+            # Domoticz-managed scenes carry their own plan inside Domoticz.
+            targets = [] if command_url else [
+                (lid, changes) for lid, changes in scene.states.items()
+            ]
         else:
             targets = list(rule.actions.items())
 
@@ -130,6 +137,9 @@ def apply_rule(rule: Rule, bridge_store) -> None:
                 urls.append((light, url))
 
     # Fire HTTP calls outside the lock so a slow device can't block the bridge.
+    if command_url:
+        # Domoticz-managed scene: Domoticz applies its own plan.
+        fire_url(command_url, command_headers)
     for light, url in urls:
         fire(light, url)
     log.info("Rule %r applied", rule.name)

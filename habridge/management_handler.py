@@ -19,7 +19,7 @@ import time
 import uuid
 
 from . import backup, hue
-from .domoticz import sync_devices
+from .domoticz import sync_devices, sync_scenes
 from .events import KIND_ALEXA, KIND_DOMOTICZ, KIND_INFO, events
 from .models import Scene
 from .persistence import save_admin_config, save_domoticz_config
@@ -107,15 +107,33 @@ class ManagementHandler(RequestHandler):
             return
 
         self._save_devices()
-        events.emit(
-            KIND_DOMOTICZ,
-            f"Domoticz pull: {added} new device(s), {len(bridge_store.lights)} total",
+
+        # Scenes travel with the pull: Domoticz keeps the scene plans and
+        # applies them itself; the bridge only mirrors them so they can be
+        # activated from the web UI, rules and the Hue API.
+        scenes_added, scenes_error = sync_scenes(
+            bridge_store,
+            url,
+            str(cfg.get("username", "") or ""),
+            str(cfg.get("password", "") or ""),
         )
+        if scenes_error is not None:
+            log.warning("Domoticz scene pull failed: %s", scenes_error)
+        else:
+            self._save_scenes()
+
+        scene_total = sum(1 for s in bridge_store.scenes.values() if s.command_url)
+        message = f"Domoticz pull: {added} new device(s), {len(bridge_store.lights)} total"
+        if scenes_added:
+            message += f", {scenes_added} new scene(s)"
+        events.emit(KIND_DOMOTICZ, message)
         self._send(
             200,
             {
                 "added": added,
                 "total": len(bridge_store.lights),
+                "scenes": scene_total,
+                "scenes_added": scenes_added,
                 "saved": bool(getattr(self.server, "devices_path", "")),
                 "error": None,
             },

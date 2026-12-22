@@ -422,7 +422,31 @@ class TestHueServer(unittest.TestCase):
         finally:
             store.bridge_store.scenes.clear()
             self.httpd.scenes_path = ""
-            directory.cleanup()
+        directory.cleanup()
+
+    def test_domoticz_scene_activation_fires_command(self):
+        """A pulled (Domoticz) scene activation fires its switchscene command."""
+        from habridge.models import Scene
+
+        import habridge.server as server_module
+
+        fired = []
+        original = server_module.fire_url
+        server_module.fire_url = lambda url, headers=None: fired.append(url)
+        store.bridge_store.scenes["domo-scene-5"] = Scene(
+            id="domo-scene-5",
+            name="ambiance cinema",
+            command_url="http://domoticz.local:8080/json.htm"
+                        "?type=command&param=switchscene&idx=5&switchcmd=On",
+        )
+        try:
+            status, _payload = self._request("PUT", "/api/testuser/scenes/domo-scene-5/state", {})
+            self.assertEqual(status, 200)
+            self.assertEqual(len(fired), 1)
+            self.assertIn("switchscene", fired[0])
+        finally:
+            server_module.fire_url = original
+            store.bridge_store.scenes.pop("domo-scene-5", None)
 
     def test_color_state_triggers_color_url(self):
         """Hue/sat updates substitute values into the light's color URL."""

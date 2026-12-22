@@ -20,6 +20,13 @@ Functions:
         test_sync_reports_fetch_error: fetch failure reason surfaces.
         test_pull_never_duplicates_by_id_or_name: id/name match -> no duplicate.
         test_pull_keeps_existing_configuration: config kept, URLs refreshed.
+    TestSyncScenes: sync_scenes mirrors Domoticz scenes into the store.
+        test_sync_adds_scenes_with_switchscene_command: scenes added with command.
+        test_bridge_native_scenes_untouched: re-sync never touches native scenes.
+        test_rename_in_domoticz_updates_name: renamed scene keeps its id.
+        test_sync_reports_fetch_error: fetch failure reason surfaces.
+        test_fetch_scene_legacy_fallback: getscenes 404 -> legacy type=scenes.
+        test_scene_command_url_shape: command matches the served endpoint.
     TestFetchErrorReasons: _fetch_raw_devices / _describe_exc error text.
         test_connection_refused_reason: refused connection gets a reason.
         test_describe_http_error: HTTP error mentions its status code.
@@ -35,6 +42,7 @@ Functions:
         test_capitalized_name_field: capitalized "Name" accepted.
 """
 
+import json
 import os
 import sys
 import unittest
@@ -43,8 +51,14 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from habridge import backend, store  # noqa: E402
-from habridge.domoticz import device_to_light, sync_devices  # noqa: E402
-from habridge.models import LightState  # noqa: E402
+from habridge.domoticz import (  # noqa: E402
+    device_to_light,
+    fetch_scenes,
+    scene_command_url,
+    sync_devices,
+    sync_scenes,
+)
+from habridge.models import LightState, Scene  # noqa: E402
 
 SWITCH_DEVICE = {
     "idx": 12,
@@ -348,6 +362,116 @@ class TestNewApiFormat(unittest.TestCase):
         device.pop("name", None)
         light = device_to_light(device, "http://domoticz.local:8080")
         self.assertEqual(light.name, "light-salon-abat-jour")
+
+
+class _FakeSceneResponse:
+    """Minimal context-manager HTTP response for urlopen monkeypatches."""
+
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def read(self):
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class TestSyncScenes(unittest.TestCase):
+    """sync_scenes mirrors Domoticz scenes into the store via a fake fetcher."""
+
+    SCENES = [
+        {"idx": "1", "Name": "group-light-salon-evening", "Type": "Group", "Status": "On"},
+        {"idx": "5", "Name": "ambiance cinema", "Type": "Scene", "Status": "Mixed"},
+    ]
+
+    def setUp(self):
+        store.bridge_store.scenes.clear()
+        import habridge.domoticz as domoticz_module
+
+        self._module = domoticz_module
+        self._original = domoticz_module.fetch_scenes
+        domoticz_module.fetch_scenes = lambda *a, **k: ([dict(s) for s in self.SCENES], None)
+
+    def tearDown(self):
+        self._module.fetch_scenes = self._original
+        store.bridge_store.scenes.clear()
+
+    def test_sync_adds_scenes_with_switchscene_command(self):
+        """Scenes are added with a switchscene activation command."""
+        added, error = sync_scenes(store.bridge_store, "http://domoticz.local:8080")
+        self.assertIsNone(error)
+        self.assertEqual(added, 2)
+        scene = store.bridge_store.scenes["domo-scene-5"]
+        self.assertEqual(scene.name, "ambiance cinema")
+        self.assertIn("param=switchscene", scene.command_url)
+        self.assertIn("idx=5", scene.command_url)
+        self.assertIn("switchcmd=On", scene.command_url)
+        # Re-sync adds nothing.
+        added_again, error_again = sync_scenes(store.bridge_store, "http://domoticz.local:8080")
+        self.assertIsNone(error_again)
+        self.assertEqual(added_again, 0)
+
+    def test_bridge_native_scenes_untouched(self):
+        """Re-sync never duplicates or touches bridge-native scenes."""
+        store.bridge_store.scenes["native"] = Scene(id="native", name="Mine")
+        sync_scenes(store.bridge_store, "http://domoticz.local:8080")
+        self.assertIn("native", store.bridge_store.scenes)
+        self.assertEqual(store.bridge_store.scenes["native"].name, "Mine")
+
+    def test_rename_in_domoticz_updates_name(self):
+        """A scene renamed in Domoticz keeps its id and picks up the new name."""
+        sync_scenes(store.bridge_store, "http://domoticz.local:8080")
+        self._module.fetch_scenes = lambda *a, **k: (
+            [{"idx": "5", "Name": "Ambiance Ciné", "Type": "Scene"}], None
+        )
+        sync_scenes(store.bridge_store, "http://domoticz.local:8080")
+        self.assertEqual(store.bridge_store.scenes["domo-scene-5"].name, "Ambiance Ciné")
+
+    def test_sync_reports_fetch_error(self):
+        """An unreachable server surfaces its reason instead of failing silently."""
+        self._module.fetch_scenes = lambda *a, **k: ([], "Domoticz returned HTTP 401")
+        added, error = sync_scenes(store.bridge_store, "http://domoticz.local:8080")
+        self.assertEqual(added, 0)
+        self.assertEqual(error, "Domoticz returned HTTP 401")
+        self.assertEqual(store.bridge_store.scenes, {})
+
+    def test_fetch_scene_legacy_fallback(self):
+        """Old Domoticz: getscenes is gone (404); legacy type=scenes still works."""
+        import io
+        import urllib.error
+
+        calls = []
+
+        def fake_urlopen(req, timeout=None):
+            url = req.full_url
+            calls.append(url)
+            if "getscenes" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b""))
+            return _FakeSceneResponse(json.dumps({"result": self.SCENES}).encode())
+
+        # setUp patched the module attribute; call the real function directly.
+        original = self._module.urllib.request.urlopen
+        self._module.urllib.request.urlopen = fake_urlopen
+        try:
+            records, error = fetch_scenes("http://domoticz.local:8080")
+        finally:
+            self._module.urllib.request.urlopen = original
+        self.assertIsNone(error)
+        self.assertEqual(len(records), 2)
+        self.assertTrue(any("type=scenes" in url for url in calls))
+
+    def test_scene_command_url_shape(self):
+        """The activation command matches the endpoint Domoticz serves."""
+        url = scene_command_url("http://domoticz.local:8080", "7")
+        self.assertEqual(
+            url,
+            "http://domoticz.local:8080/json.htm?type=command&param=switchscene"
+            "&idx=7&switchcmd=On",
+        )
 
 
 if __name__ == "__main__":

@@ -216,6 +216,28 @@ class TestApplyRule(unittest.TestCase):
         rule = Rule(name="x", time="23:00", scene="missing")
         apply_rule(rule, store.bridge_store)  # must not raise
 
+    def test_rule_with_domoticz_scene_fires_command(self):
+        """A Domoticz-managed scene fires its switchscene command, not light states."""
+        import habridge.rules as rules_module
+
+        fired = []
+        original = rules_module.fire_url
+        rules_module.fire_url = lambda url, headers=None: fired.append(url)
+        try:
+            store.bridge_store.scenes["d1"] = Scene(
+                id="d1",
+                name="Cinema",
+                command_url="http://domoticz.local:8080/json.htm"
+                            "?type=command&param=switchscene&idx=5&switchcmd=On",
+            )
+            rule = Rule(name="cinema", time="20:00", scene="d1")
+            apply_rule(rule, store.bridge_store)
+            self.assertEqual(len(fired), 1)
+            self.assertIn("switchscene", fired[0])
+            self.assertTrue(store.bridge_store.scenes["d1"].last_activated)
+        finally:
+            rules_module.fire_url = original
+
 
 class TestScenePersistence(unittest.TestCase):
     """Scenes survive a save/load JSON roundtrip."""

@@ -10,6 +10,7 @@ Functions:
     substitute: Replace ``{placeholders}`` in a URL with state values.
     apply_changes: Apply state changes and pick the backend URL to fire.
     fire: Perform the HTTP call chosen by :func:`apply_changes`.
+    fire_url: Fire a bare URL with no light context (e.g. scene commands).
 """
 
 import logging
@@ -108,3 +109,9 @@ def fire(light, url) -> None:
     """Perform the backend HTTP call decided by :func:`apply_changes`."""
     if url:
         _request(url, light.method, light.headers, light.body)
+
+
+def fire_url(url: str, headers: dict = None, method: str = "GET") -> None:
+    """Fire a bare URL with no light context (e.g. a Domoticz scene command)."""
+    if url:
+        _request(url, method, headers or {}, "")

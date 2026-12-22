@@ -31,7 +31,7 @@ from http.server import ThreadingHTTPServer
 from urllib.parse import urlparse
 
 from . import hue
-from .backend import apply_changes, fire
+from .backend import apply_changes, fire, fire_url
 from .events import KIND_ALEXA, events
 from .logbuffer import buffer as log_buffer
 from .management_handler import ManagementHandler
@@ -432,23 +432,32 @@ class HueRequestHandler(ManagementHandler):
         self._send(200, {"success": {f"/groups/{group_id}/action": {"action": "ExecutedAction"}}})
 
     def _activate_scene(self, scene_id: str) -> None:
-        """Apply a scene's stored state."""
+        """Apply a scene: its Domoticz command, or its stored state per light."""
         urls = []
+        command_url = ""
+        command_headers = {}
         with bridge_store.lock:
             scene = bridge_store.scenes.get(scene_id)
             if scene is None:
                 self._send(404, {"error": f"scene {scene_id} not found"})
                 return
             scene.last_activated = datetime.now().isoformat(timespec="seconds")
-            for lid, changes in scene.states.items():
-                light = bridge_store.lights.get(lid)
-                if light is None:
-                    continue
-                _, url = apply_changes(light, changes)
-                if url:
-                    urls.append((light, url))
-        for light, url in urls:
-            fire(light, url)
+            command_url = scene.command_url
+            command_headers = scene.command_headers
+            if not command_url:
+                for lid, changes in scene.states.items():
+                    light = bridge_store.lights.get(lid)
+                    if light is None:
+                        continue
+                    _, url = apply_changes(light, changes)
+                    if url:
+                        urls.append((light, url))
+        if command_url:
+            # Domoticz-managed scene: Domoticz applies its own plan.
+            fire_url(command_url, command_headers)
+        else:
+            for light, url in urls:
+                fire(light, url)
         self._send(
             200,
             {"success": {f"/scenes/{scene_id}/state": {"scene": "stored state was applied"}}},

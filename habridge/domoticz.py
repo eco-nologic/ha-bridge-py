@@ -24,6 +24,10 @@ Functions:
     device_to_light: Map one Domoticz device record to a Light.
     sync_devices: Fetch lights and add only new ones (matched by Domoticz id
                   or name); existing devices keep their configuration.
+    scene_command_url: Domoticz ``switchscene`` command URL for a scene.
+    fetch_scenes: Fetch scene records (new API, legacy fallback).
+    sync_scenes: Mirror Domoticz scenes into the store; activation fires the
+                 Domoticz command (Domoticz keeps the scene plan).
 """
 
 import base64
@@ -34,7 +38,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .models import Light, LightState
+from .models import Light, LightState, Scene
 
 log = logging.getLogger("habridge.domoticz")
 
@@ -51,6 +55,13 @@ SWITCHABLE_SWITCH_TYPES = {"on/off", "dimmer"}
 _FETCH_ATTEMPTS = (
     {"type": "command", "param": "getdevices", "filter": "light", "used": "true"},
     {"type": "devices", "filter": "light", "used": "true"},
+)
+
+# Scene-list formats we try, newest first: Domoticz 2025.1 removed the old
+# type=scenes endpoint (404); the command style is the current one.
+_SCENE_FETCH_ATTEMPTS = (
+    {"type": "command", "param": "getscenes"},
+    {"type": "scenes"},
 )
 
 
@@ -224,3 +235,85 @@ def sync_devices(bridge_store, base_url: str, username: str = "", password: str 
                 if not existing.name_override:
                     existing.name = light.name
     return added, error
+
+
+def scene_command_url(base_url: str, idx, switchcmd: str = "On") -> str:
+    """Domoticz command URL that activates (switches On) a scene.
+
+    ``param=switchscene`` with the scene's idx is the endpoint the legacy
+    Java ha-bridge used and current Domoticz still serves (verified against
+    2025.x: unknown idx -> HTTP 400 "SwitchScene", valid idx -> 200 OK).
+    """
+    query = {
+        "type": "command",
+        "param": "switchscene",
+        "idx": str(idx),
+        "switchcmd": switchcmd,
+    }
+    return _json_url(base_url, query)
+
+
+def fetch_scenes(base_url: str, username: str = "", password: str = "", timeout: float = 10.0):
+    """Return ``(scenes, error)``; ``error`` is a reason string when unreachable."""
+    last_error = "Domoticz returned no scenes"
+    headers = _auth_headers(username, password)
+    for query in _SCENE_FETCH_ATTEMPTS:
+        url = _json_url(base_url, query)
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("result"), list):
+                return data["result"], None
+            last_error = "Domoticz returned an unexpected response (no scene list)"
+        except Exception as exc:  # noqa: BLE001 - discovery must never crash the bridge
+            last_error = _describe_exc(exc)
+            log.warning("Domoticz scene fetch failed (%s): %s", url, last_error)
+    return [], last_error
+
+
+def sync_scenes(bridge_store, base_url: str, username: str = "", password: str = ""):
+    """Fetch Domoticz scenes and mirror them into the store; ``(added, error)``.
+
+    Each scene becomes a bridge Scene (id ``domo-scene-<idx>``) whose
+    activation fires the Domoticz ``switchscene`` command — Domoticz keeps
+    the scene plan (which lights, which levels) and applies it itself, so
+    the bridge never needs to know the contents. Bridge-native scenes (the
+    ones "Save scene" creates) are never touched; a scene renamed in
+    Domoticz picks up its new name on the next pull.
+
+    Returns ``(added, error)`` like :func:`sync_devices` so the caller can
+    report *why* a scene pull failed.
+    """
+    records, error = fetch_scenes(base_url, username, password)
+    if error is not None:
+        return 0, error
+
+    added = 0
+    with bridge_store.lock:
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            idx = record.get("idx")
+            if idx is None:
+                idx = record.get("ID") or record.get("Id")
+            # New API capitalizes field names ("Name"); old API used "name".
+            name = str(record.get("Name") or record.get("name") or "").strip()
+            if idx is None or not name:
+                continue
+            scene_id = f"domo-scene-{idx}"
+            existing = bridge_store.scenes.get(scene_id)
+            if existing is None:
+                bridge_store.scenes[scene_id] = Scene(
+                    id=scene_id,
+                    name=name,
+                    command_url=scene_command_url(base_url, idx),
+                    command_headers=_auth_headers(username, password),
+                )
+                added += 1
+            else:
+                # Renamed or reconfigured in Domoticz: refresh name and command.
+                existing.name = name
+                existing.command_url = scene_command_url(base_url, idx)
+                existing.command_headers = _auth_headers(username, password)
+    return added, None

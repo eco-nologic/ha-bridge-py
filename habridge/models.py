@@ -92,3 +92,9 @@ class Scene:
     # light_id -> {"on": bool, "bri": int, "hue"?: int, "sat"?: int, "ct"?: int}
     states: Dict[str, dict] = field(default_factory=dict)
     last_activated: str = ""
+    # Domoticz-managed scenes carry the Domoticz command (param=switchscene)
+    # that activates the scene; Domoticz keeps the scene plan (which lights,
+    # which levels) and applies it itself. Empty for bridge-native scenes,
+    # which apply their captured states light-by-light instead.
+    command_url: str = ""
+    command_headers: dict = field(default_factory=dict)
