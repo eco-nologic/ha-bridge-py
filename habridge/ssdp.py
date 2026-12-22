@@ -10,6 +10,9 @@ Functions:
     matches_search: True if an ST target is one we answer.
     build_response: Build the 200 OK reply bytes for an M-SEARCH.
     build_alive_notification: Build an ssdp:alive NOTIFY bytes payload.
+    _interface_ipv4: IPv4 address of a network interface ("" on error).
+    _join_multicast: Join the group, with a per-interface fallback for old
+        kernels that reject INADDR_ANY membership (ENODEV).
     SSDPResponder: Thread listening for M-SEARCH probes and announcing us.
         __init__: Store config and set up throttle/stop state.
         start_socket: Create and bind the multicast UDP socket.
@@ -91,6 +94,55 @@ def build_alive_notification(location: str, usn: str) -> bytes:
     ).encode("utf-8")
 
 
+def _interface_ipv4(name: str) -> str:
+    """Return the IPv4 address of network interface ``name`` ("" on error)."""
+    import fcntl
+
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        packed = fcntl.ioctl(
+            probe.fileno(), 0x8915, struct.pack("256s", name[:15].encode("utf-8"))
+        )
+        return socket.inet_ntoa(packed[20:24])
+    except OSError:
+        return ""
+    finally:
+        probe.close()
+
+
+def _join_multicast(sock: socket.socket) -> None:
+    """Join the SSDP multicast group, falling back to per-interface joins.
+
+    Modern kernels accept an INADDR_ANY membership request ("join on every
+    interface"); old ones (e.g. Raspbian Stretch) reject it with ENODEV, so
+    we then enumerate the interfaces and join on each one individually.
+    """
+    try:
+        mreq = struct.pack("4sl", socket.inet_aton(SSDP_MULTICAST_ADDR), socket.INADDR_ANY)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        return
+    except OSError:
+        pass
+    joined = False
+    try:
+        names = [name for _index, name in socket.if_nameindex()]
+    except (OSError, AttributeError):
+        names = []
+    for name in names:
+        address = _interface_ipv4(name)
+        if not address:
+            continue
+        try:
+            mreq = struct.pack("4sl", socket.inet_aton(SSDP_MULTICAST_ADDR),
+                               socket.inet_aton(address))
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+            joined = True
+        except OSError:
+            continue
+    if not joined:
+        raise OSError("no interface could join the SSDP multicast group")
+
+
 class SSDPResponder(threading.Thread):
     """Listens for M-SEARCH probes and answers them with our LOCATION."""
 
@@ -118,10 +170,7 @@ class SSDPResponder(threading.Thread):
         except OSError:
             pass
         sock.bind(("", self.bind_port))
-        # Join the SSDP multicast group on all interfaces ("4sl" = 4-byte
-        # address + scope; INADDR_ANY means every local interface).
-        mreq = struct.pack("4sl", socket.inet_aton(SSDP_MULTICAST_ADDR), socket.INADDR_ANY)
-        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        _join_multicast(sock)
         # 1s timeout so run() re-checks the stop flag regularly.
         sock.settimeout(1.0)
         self._sock = sock
