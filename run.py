@@ -10,7 +10,8 @@ Logs stay in memory (a bounded ring buffer viewable in the web UI) so nothing
 is written to the SD card just for logging.
 
 Functions:
-    _detect_ip: Best-effort local LAN IP via a UDP "connect" trick.
+    _detect_ip: Local LAN IP (UDP connect trick, then default-gateway
+        parse, then interface scan — offline LANs included).
     main: Parse CLI args, load config/cache, pull Domoticz once, serve the bridge.
     _supervised: Crash-restart wrapper around main() with exponential backoff.
 """
@@ -29,18 +30,87 @@ from habridge.server import make_server
 from habridge.ssdp import SSDPResponder
 
 
-def _detect_ip() -> str:
-    """Return the primary local IPv4 address, or 127.0.0.1 as a fallback."""
+def _connect_ip(target: str) -> str:
+    """Local source IP the OS would use to reach ``target``; "" on failure."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         # connect() on a UDP socket sends nothing; it just makes the OS pick
         # the outbound interface so getsockname() reveals the local IP.
-        sock.connect(("8.8.8.8", 80))
-        ip = sock.getsockname()[0]
-        sock.close()
-        return ip
+        sock.connect((target, 80))
+        return sock.getsockname()[0]
     except OSError:
-        return "127.0.0.1"
+        return ""
+    finally:
+        sock.close()
+
+
+def _gateway_ip() -> str:
+    """Default-gateway IPv4 parsed from /proc/net/route; "" when absent.
+
+    Offline LANs (the usual headless-Pi setup) often still have a default
+    route; connecting to the gateway reveals the LAN IP without internet.
+    """
+    try:
+        with open("/proc/net/route", "r", encoding="utf-8") as fh:
+            for line in fh.readlines()[1:]:
+                fields = line.split()
+                if len(fields) >= 3 and fields[1] == "00000000":
+                    gateway = int(fields[2], 16)  # little-endian hex IPv4
+                    return ".".join(str((gateway >> 8 * i) & 0xFF) for i in range(4))
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def _first_iface_ip() -> str:
+    """First non-loopback interface address (Linux SIOCGIFADDR); "" elsewhere."""
+    try:
+        import fcntl
+        import struct
+
+        with open("/proc/net/dev", "r", encoding="utf-8") as fh:
+            names = [line.split(":", 1)[0].strip() for line in fh.readlines()[2:]]
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            for name in names:
+                if name == "lo":
+                    continue
+                try:
+                    packed = fcntl.ioctl(
+                        sock.fileno(),
+                        0x8915,  # SIOCGIFADDR
+                        struct.pack("256s", name.encode("utf-8")[:15]),
+                    )
+                except OSError:
+                    continue
+                ip = socket.inet_ntoa(packed[20:24])
+                if not ip.startswith("127."):
+                    return ip
+        finally:
+            sock.close()
+    except (ImportError, OSError):
+        pass  # non-Linux or no /proc: nothing to scan
+    return ""
+
+
+def _detect_ip() -> str:
+    """Return the primary local IPv4 address, or 127.0.0.1 as a last resort.
+
+    The UDP connect trick needs a route to the target, which isolated LANs
+    lack; fall back to the default gateway, then to the first non-loopback
+    interface address. Advertising 127.0.0.1 in SSDP would make Alexa fetch
+    its own loopback and never see the bridge, so loopback is only used when
+    no real address exists at all.
+    """
+    targets = ["8.8.8.8"]
+    gateway = _gateway_ip()
+    if gateway:
+        targets.append(gateway)
+    for target in targets:
+        ip = _connect_ip(target)
+        if ip and ip != "127.0.0.1":
+            return ip
+    return _first_iface_ip() or "127.0.0.1"
 
 
 def _git_version() -> str:
