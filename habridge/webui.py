@@ -1,20 +1,32 @@
 """Single-page web UI for managing the bridge (served at /).
 
-The whole UI lives in one static HTML/JS document (``PAGE``) with no build
-step or external assets; it talks to the bridge's HTTP API for all state.
+The UI is a static HTML/JS document with no build step or external assets;
+it talks to the bridge's HTTP API for all state. Instead of one giant string,
+the page is assembled from named chunks — one per sub-display — concatenated
+in :func:`render_page`:
+
+    PAGE_HEAD / CSS / BODY_START   document head and stylesheet
+    TOOLBAR / SETTINGS             top buttons, Settings menu + panels
+    ACTIVITY / LINK                activity feed, Alexa link window
+    SCENES / GROUPS / DEVICES      scene chips, group cards, device grid
+    RULES / LOGMODAL               rules list, in-memory log viewer modal
+    JS                             the whole front-end script
+    PAGE_TAIL                      closing tags
 
 Functions:
-    render_page: Return the full HTML document for the UI.
+    render_page: Return the full HTML document for the UI (all chunks joined).
 """
 
-PAGE = """<!doctype html>
+PAGE_HEAD = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ha-bridge-py</title>
 <style>
-  body{font-family:system-ui,sans-serif;background:#111827;color:#e5e7eb;margin:0;padding:24px}
+"""
+
+CSS = """  body{font-family:system-ui,sans-serif;background:#111827;color:#e5e7eb;margin:0;padding:24px}
   h1{font-size:1.3rem;margin:0 0 16px}
   h2{font-size:1rem;margin:24px 0 10px;color:#9ca3af;text-transform:uppercase;letter-spacing:.05em}
   .toolbar{display:flex;gap:12px;align-items:center;margin-bottom:20px;flex-wrap:wrap}
@@ -70,17 +82,23 @@ PAGE = """<!doctype html>
   .event.discovery .k{color:#38bdf8}
   .event.domoticz .k{color:#34d399}
   .event.info .k{color:#9ca3af}
-</style>
+"""
+
+BODY_START = """</style>
 </head>
 <body>
-<h1>ha-bridge-py</h1>
+"""
+
+TOOLBAR = """<h1>ha-bridge-py</h1>
 <div class="toolbar">
   <button id="pull">Pull from Domoticz</button>
   <button id="savesScene">Save scene</button>
   <button id="logs">Logs</button>
   <span id="msg"></span>
 </div>
+"""
 
+SETTINGS = """
 <h2>Settings</h2>
 <div class="toolbar" style="margin-bottom:12px">
   <button class="small" data-panel="domo">Domoticz connection</button>
@@ -102,10 +120,14 @@ PAGE = """<!doctype html>
   The Hue API used by Alexa stays open. Leave the user empty to disable. Saved to admin.json —
   if you ever forget it, delete that file and restart.</div>
 </div>
+"""
 
+ACTIVITY = """
 <h2>Activity</h2>
 <div id="events" class="events"><span class="meta">Waiting for events…</span></div>
+"""
 
+LINK = """
 <h2>Alexa link</h2>
 <div class="card" style="max-width:440px">
   <div class="row" style="margin-top:0">
@@ -116,13 +138,19 @@ PAGE = """<!doctype html>
   It closes automatically after 240 seconds. Default: disabled — the state is
   never saved to disk.</div>
 </div>
+"""
 
+SCENES = """
 <h2>Scenes</h2>
 <div id="scenes" class="chips"></div>
+"""
 
+GROUPS = """
 <h2>Groups</h2>
 <div id="groups" class="grid"></div>
+"""
 
+DEVICES = """
 <h2>Devices</h2>
 <div class="toolbar" style="margin-bottom:12px">
   <button class="small" data-filter="all">All</button>
@@ -133,10 +161,14 @@ PAGE = """<!doctype html>
   <button class="small" data-view="rows" title="Display lights as rows">Rows</button>
 </div>
 <div id="grid" class="grid"></div>
+"""
 
+RULES = """
 <h2>Rules</h2>
 <div id="rules" class="rules"></div>
+"""
 
+LOGMODAL = """
 <div id="logmodal" class="modal" hidden>
   <div class="modal-inner">
     <div class="modal-head">
@@ -147,7 +179,9 @@ PAGE = """<!doctype html>
     <pre id="logbody">Loading…</pre>
   </div>
 </div>
+"""
 
+JS = """
 <script>
 const $ = (s) => document.querySelector(s);
 let USER = "";
@@ -553,11 +587,19 @@ refresh().catch((e) => { $("#msg").textContent = "Error: " + e.message; });
 loadEvents();
 setInterval(loadEvents, 5000);
 </script>
-</body>
+"""
+
+PAGE_TAIL = """</body>
 </html>
 """
 
+# The full document: document head, then one chunk per sub-display, in order.
+PAGE = (
+    PAGE_HEAD + CSS + BODY_START + TOOLBAR + SETTINGS + ACTIVITY + LINK
+    + SCENES + GROUPS + DEVICES + RULES + LOGMODAL + JS + PAGE_TAIL
+)
+
 
 def render_page() -> str:
-    """Return the single-page UI as one static HTML document (the PAGE string)."""
+    """Return the single-page UI as one static HTML document (all chunks joined)."""
     return PAGE
