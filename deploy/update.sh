@@ -37,7 +37,8 @@ if [ -n "$1" ]; then
     [ -n "$SRC" ] || { echo "Tarball has no run.py" >&2; exit 1; }
   fi
   cp -a "$SRC"/. "$REPO"/
-  echo "local:$(basename "$1")" > "$VERSION_FILE"
+  echo "local $(date +%Y%m%d)" > "$VERSION_FILE"
+  chmod 644 "$VERSION_FILE"
 else
   # --- GitHub mode ---
   LATEST=$(curl -fsSL -m 20 "$API" | grep -o '"sha": *"[0-9a-f]*"' | head -1 | grep -o '[0-9a-f]\{7,\}' || true)
@@ -56,10 +57,16 @@ else
   [ -n "$SRC" ] || { echo "Downloaded tarball unexpected" >&2; exit 1; }
   cp -a "$SRC"/. "$REPO"/
   echo "$LATEST" > "$VERSION_FILE"
+  chmod 644 "$VERSION_FILE"
 fi
 
 systemctl restart habridge-py.service
-sleep 3
 echo "service: $(systemctl is-active habridge-py.service)"
-curl -s -m 5 http://127.0.0.1/description.xml | grep -o "serialNumber>[^<]*" | head -1
+# The bridge takes ~10s to come up (Domoticz pull); wait for description.xml.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  sleep 3
+  SERIAL=$(curl -s -m 5 http://127.0.0.1/description.xml | grep -o "serialNumber>[^<]*" | head -1 || true)
+  [ -n "$SERIAL" ] && break
+done
+echo "health: ${SERIAL:-description.xml not answering}"
 echo "UPDATE_DONE ${CURRENT:-unknown} -> $(cat "$VERSION_FILE")"
