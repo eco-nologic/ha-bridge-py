@@ -1,0 +1,193 @@
+"""Device and scene persistence for SD-card friendly operation.
+
+``devices.json`` and ``scenes.json`` are written only on management actions
+(pull, rename, expose toggle, scene create/delete) — never on every state
+change — to keep SD card writes minimal. Writes are atomic (temp file +
+``os.replace``) so a power cut cannot corrupt the cache.
+"""
+
+import json
+import os
+import tempfile
+
+from .models import Light, LightState, Scene
+
+
+def _atomic_write(path: str, payload: dict, prefix: str) -> None:
+    directory = os.path.dirname(os.path.abspath(path)) or "."
+    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=prefix, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def light_to_dict(light) -> dict:
+    st = light.state
+    return {
+        "id": light.id,
+        "name": light.name,
+        "name_override": light.name_override,
+        "exposed": light.exposed,
+        "type": light.light_type,
+        "model_id": light.model_id,
+        "unique_id": light.unique_id,
+        "sw_version": light.sw_version,
+        "on_url": light.on_url,
+        "off_url": light.off_url,
+        "dim_url": light.dim_url,
+        "color_url": light.color_url,
+        "status_url": light.status_url,
+        "method": light.method,
+        "headers": light.headers,
+        "body": light.body,
+        "state": {"on": st.on, "bri": st.bri},
+    }
+
+
+def light_from_dict(data: dict) -> Light:
+    st = data.get("state", {}) or {}
+    return Light(
+        id=str(data.get("id")),
+        name=data.get("name", f"Light {data.get('id')}"),
+        name_override=data.get("name_override", "") or "",
+        exposed=bool(data.get("exposed", True)),
+        light_type=data.get("type", "Dimmable light"),
+        model_id=data.get("model_id", "HB-Light"),
+        unique_id=data.get("unique_id", ""),
+        sw_version=data.get("sw_version", "1.0.0"),
+        on_url=data.get("on_url", ""),
+        off_url=data.get("off_url", ""),
+        dim_url=data.get("dim_url", ""),
+        color_url=data.get("color_url", ""),
+        status_url=data.get("status_url", ""),
+        method=str(data.get("method", "GET")).upper(),
+        headers=data.get("headers", {}) or {},
+        body=data.get("body", ""),
+        state=LightState(on=bool(st.get("on", False)), bri=int(st.get("bri", 254))),
+    )
+
+
+def save_devices(path: str, bridge_store) -> None:
+    """Atomically write all known devices to ``path``."""
+    payload = {
+        "version": 1,
+        "lights": [light_to_dict(light) for light in bridge_store.lights.values()],
+    }
+    _atomic_write(path, payload, ".devices-")
+
+
+def load_devices(path: str) -> list:
+    """Read cached devices; returns an empty list if missing or unreadable."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (FileNotFoundError, ValueError, OSError):
+        return []
+
+    lights = []
+    for entry in data.get("lights", []):
+        try:
+            lights.append(light_from_dict(entry))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return lights
+
+
+def save_scenes(path: str, bridge_store) -> None:
+    """Atomically write all scenes to ``path``."""
+    payload = {
+        "version": 1,
+        "scenes": [
+            {
+                "id": scene.id,
+                "name": scene.name,
+                "states": scene.states,
+                "last_activated": scene.last_activated,
+            }
+            for scene in bridge_store.scenes.values()
+        ],
+    }
+    _atomic_write(path, payload, ".scenes-")
+
+
+def load_scenes(path: str) -> list:
+    """Read cached scenes; returns an empty list if missing or unreadable."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (FileNotFoundError, ValueError, OSError):
+        return []
+
+    scenes = []
+    for entry in data.get("scenes", []):
+        try:
+            scenes.append(
+                Scene(
+                    id=str(entry.get("id")),
+                    name=entry.get("name", "Scene"),
+                    states=entry.get("states", {}) or {},
+                    last_activated=entry.get("last_activated", "") or "",
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            continue
+    return scenes
+
+
+def save_domoticz_config(path: str, cfg: dict) -> None:
+    """Atomically write the Domoticz connection settings to ``path``."""
+    payload = {
+        "version": 1,
+        "url": str(cfg.get("url", "") or ""),
+        "username": str(cfg.get("username", "") or ""),
+        "password": str(cfg.get("password", "") or ""),
+    }
+    _atomic_write(path, payload, ".domoticz-")
+
+
+def load_domoticz_config(path: str) -> dict:
+    """Read saved Domoticz settings; returns an empty dict if missing."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (FileNotFoundError, ValueError, OSError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        "url": str(data.get("url", "") or ""),
+        "username": str(data.get("username", "") or ""),
+        "password": str(data.get("password", "") or ""),
+    }
+
+
+def save_admin_config(path: str, cfg: dict) -> None:
+    """Atomically write the management-interface login settings to ``path``."""
+    payload = {
+        "version": 1,
+        "username": str(cfg.get("username", "") or ""),
+        "password": str(cfg.get("password", "") or ""),
+    }
+    _atomic_write(path, payload, ".admin-")
+
+
+def load_admin_config(path: str) -> dict:
+    """Read saved management login settings; empty dict if missing."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (FileNotFoundError, ValueError, OSError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        "username": str(data.get("username", "") or ""),
+        "password": str(data.get("password", "") or ""),
+    }

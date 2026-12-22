@@ -1,0 +1,191 @@
+"""Discover and control lights via the Domoticz JSON API.
+
+Devices are pulled with the command-style API (``type=command&param=getdevices``)
+that Domoticz 2025.1+ requires — the old ``type=devices`` calls were removed
+there and return 404 — with a fallback to the legacy format for older servers.
+Each device becomes a Light whose on/off/dim commands are Domoticz
+``switchlight`` calls (already the new command style).
+
+Discovery never crashes the bridge: the fetch helpers return
+``(result, error)`` where ``error`` is a human-readable reason when Domoticz
+could not be reached, so the caller can show *why* (console, web UI, events).
+
+SD-card friendly: the pull happens once at startup (or on demand via the web
+UI / POST /pull) and results are cached in devices.json — no periodic polling.
+"""
+
+import base64
+import json
+import logging
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from .models import Light, LightState
+
+log = logging.getLogger("habridge.domoticz")
+
+# Device Type values across Domoticz versions (old API: "Light"; new API:
+# "Light/Switch", "Lighting 2", "Color Switch" for RGB(W) lights).
+SUPPORTED_TYPES = {"Light", "Light/Switch", "Lighting 2", "Color Switch"}
+# SwitchTypes Alexa can actually toggle (real loads). Everything else —
+# sensors, selectors, push buttons, door contacts — is still imported so it
+# is visible in the web UI, but hidden from Alexa by default (exposed=False).
+SWITCHABLE_SWITCH_TYPES = {"on/off", "dimmer"}
+
+# Both API formats we try, newest first.
+_FETCH_ATTEMPTS = (
+    {"type": "command", "param": "getdevices", "filter": "light", "used": "true"},
+    {"type": "devices", "filter": "light", "used": "true"},
+)
+
+
+def _auth_headers(username: str, password: str) -> dict:
+    """HTTP Basic auth headers for Domoticz (works on all versions; newer
+    ones reject the old username/password query-parameter style)."""
+    if not username and not password:
+        return {}
+    token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
+    return {"Authorization": f"Basic {token}"}
+
+
+def _json_url(base_url: str, query: dict) -> str:
+    """Build a Domoticz ``/json.htm`` URL from a query dict (shared helper)."""
+    return base_url.rstrip("/") + "/json.htm?" + urllib.parse.urlencode(query)
+
+
+def _describe_exc(exc: BaseException) -> str:
+    """Human-readable reason for a Domoticz connection failure."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return f"Domoticz returned HTTP {exc.code}"
+    if isinstance(exc, urllib.error.URLError):
+        return f"cannot reach Domoticz: {exc.reason}"
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return "connection to Domoticz timed out"
+    if isinstance(exc, (ValueError, UnicodeDecodeError)):
+        return "Domoticz returned a non-JSON response"
+    return str(exc) or exc.__class__.__name__
+
+
+def _fetch_raw_devices(base_url: str, username: str, password: str, timeout: float):
+    """Fetch the raw device list; new command-style API first, legacy fallback.
+
+    Returns ``(devices, error)``: ``error`` is a human-readable reason when
+    neither API format produced a device list, otherwise ``None``.
+    """
+    last_error = "Domoticz returned no devices"
+    headers = _auth_headers(username, password)
+    for query in _FETCH_ATTEMPTS:
+        url = _json_url(base_url, query)
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("result"), list):
+                return data["result"], None
+            last_error = "Domoticz returned an unexpected response (no device list)"
+        except Exception as exc:  # noqa: BLE001 - discovery must never crash the bridge
+            last_error = _describe_exc(exc)
+            log.warning("Domoticz fetch failed (%s): %s", url, last_error)
+    return [], last_error
+
+
+def is_switchable(device: dict) -> bool:
+    """True for devices Alexa can actually toggle (on/off loads, dimmers)."""
+    return str(device.get("SwitchType", "")).lower() in SWITCHABLE_SWITCH_TYPES
+
+
+def _filter_lights(devices: list) -> list:
+    """Keep light-family devices; sensors pass through too but are imported
+    with ``exposed=False`` (see :func:`device_to_light`)."""
+    return [
+        d for d in devices
+        if isinstance(d, dict) and d.get("Type") in SUPPORTED_TYPES
+    ]
+
+
+def fetch_light_devices(base_url: str, username: str = "", password: str = "", timeout: float = 10.0):
+    """Return ``(lights, error)``; ``error`` is a reason string when unreachable."""
+    devices, error = _fetch_raw_devices(base_url, username, password, timeout)
+    return _filter_lights(devices), error
+
+
+def device_to_light(device: dict, base_url: str, username: str = "", password: str = "") -> Light:
+    """Map one Domoticz device record to a Light with Domoticz command URLs.
+
+    Non-switchable devices (sensors, selectors, contacts) are kept but typed
+    ``"Sensor"`` and **not exposed to Alexa** unless the user enables them.
+    """
+    idx = str(device.get("idx"))
+    # New API capitalizes field names ("Name"); old API used lowercase "name".
+    name = device.get("Name") or device.get("name") or f"Domoticz {idx}"
+    switchable = is_switchable(device)
+    dimmer = (device.get("SwitchType") or "").lower() == "dimmer"
+
+    def command(switchcmd: str, extra: dict = None) -> str:
+        query = {"type": "command", "param": "switchlight", "idx": idx, "switchcmd": switchcmd}
+        if extra:
+            query.update(extra)
+        return _json_url(base_url, query)
+
+    try:
+        level = int(float(device.get("Level", 100) or 100))
+    except (TypeError, ValueError):
+        level = 100
+    level = max(0, min(100, level))
+
+    # New API reports state in "Status" ("On"/"Off"); old API used "On".
+    status = str(device.get("Status") or device.get("On") or "Off").strip().lower()
+
+    state = LightState(
+        on=status == "on",
+        bri=max(1, min(254, level * 254 // 100)),
+    )
+
+    if not switchable:
+        light_type = "Sensor"
+    elif dimmer:
+        light_type = "Dimmable light"
+    else:
+        light_type = "On/Off light"
+
+    return Light(
+        id=f"domo-{idx}",
+        name=name,
+        light_type=light_type,
+        exposed=switchable,  # sensors stay hidden from Alexa by default
+        model_id="Domoticz",
+        unique_id=f"domoticz-{idx}",
+        on_url=command("On"),
+        off_url=command("Off"),
+        dim_url=command("Set Level", {"level": "{bri_pct}"}) if dimmer else "",
+        headers=_auth_headers(username, password),
+        state=state,
+    )
+
+
+def sync_devices(bridge_store, base_url: str, username: str = "", password: str = ""):
+    """Fetch Domoticz lights and add/update them in the store.
+
+    New devices are added; existing ones keep their state but get refreshed
+    names and command URLs. Returns ``(added, error)`` where ``error`` is a
+    human-readable reason when Domoticz could not be reached (``None`` on
+    success), so the caller can report *why* a pull failed.
+    """
+    devices, error = fetch_light_devices(base_url, username, password)
+    added = 0
+    with bridge_store.lock:
+        for device in devices:
+            light = device_to_light(device, base_url, username, password)
+            existing = bridge_store.lights.get(light.id)
+            if existing is None:
+                bridge_store.lights[light.id] = light
+                added += 1
+            else:
+                existing.name = light.name
+                existing.on_url = light.on_url
+                existing.off_url = light.off_url
+                existing.dim_url = light.dim_url
+                existing.headers = light.headers
+    return added, error

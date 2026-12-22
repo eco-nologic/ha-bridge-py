@@ -1,0 +1,72 @@
+{
+  "bridge": {
+    "name": "habridge-py",
+    "mac": "00:17:88:11:22:33",
+    "bridge_id": "221788FFFE112233"
+  },
+  "domoticz": {
+    "url": "http://192.168.0.10:8080",
+    "username": "",
+    "password": ""
+  },
+  "lights": [
+    {
+      "id": "1",
+      "name": "Desk Lamp",
+      "type": "Dimmable light",
+      "on_url": "http://192.168.0.50/api/lamp/on",
+      "off_url": "http://192.168.0.50/api/lamp/off",
+      "dim_url": "http://192.168.0.50/api/lamp/brightness/{bri}",
+      "method": "GET"
+    },
+    {
+      "id": "4",
+      "name": "Ambience Strip",
+      "type": "Dimmable light",
+      "on_url": "http://192.168.0.60/on",
+      "off_url": "http://192.168.0.60/off",
+      "dim_url": "http://192.168.0.60/bri/{bri}",
+      "color_url": "http://192.168.0.60/color?h={hue}&s={sat}&c={ct}",
+      "method": "GET"
+    },
+    {
+      "id": "2",
+      "name": "Fan",
+      "type": "On/Off light",
+      "on_url": "http://192.168.0.51/fan/on",
+      "off_url": "http://192.168.0.51/fan/off",
+      "method": "GET"
+    },
+    {
+      "id": "3",
+      "name": "Coffee Maker",
+      "type": "On/Off light",
+      "on_url": "http://192.168.0.52/brew",
+      "off_url": "http://192.168.0.52/stop",
+      "method": "POST",
+      "headers": { "Authorization": "Bearer change-me" },
+      "body": "{\"source\":\"alexa\"}"
+    }
+  ],
+  "groups": [
+    {
+      "id": "g1",
+      "name": "Office",
+      "type": "Room",
+      "lights": ["1", "4"]
+    }
+  ],
+  "rules": [
+    {
+      "name": "Goodnight",
+      "time": "23:00",
+      "days": [0, 1, 2, 3, 4],
+      "actions": { "1": { "on": false }, "4": { "on": false } }
+    },
+    {
+      "name": "Morning warm-up",
+      "time": "07:00",
+      "scene": "scene-example"
+    }
+  ]
+}

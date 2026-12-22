@@ -1,0 +1,37 @@
+{
+  "bridge": {
+    "name": "habridge-py-smoke"
+  },
+  "lights": [
+    {
+      "id": "1",
+      "name": "Desk Lamp",
+      "type": "Dimmable light",
+      "on_url": "http://127.0.0.1:8126/lamp/on",
+      "off_url": "http://127.0.0.1:8126/lamp/off",
+      "dim_url": "http://127.0.0.1:8126/lamp/bri/{bri}"
+    },
+    {
+      "id": "2",
+      "name": "Ambience Strip",
+      "type": "Dimmable light",
+      "on_url": "http://127.0.0.1:8126/strip/on",
+      "off_url": "http://127.0.0.1:8126/strip/off",
+      "dim_url": "http://127.0.0.1:8126/strip/bri/{bri}",
+      "color_url": "http://127.0.0.1:8126/strip/color?h={hue}&s={sat}&c={ct}"
+    },
+    {
+      "id": "3",
+      "name": "Fan",
+      "type": "On/Off light",
+      "on_url": "http://127.0.0.1:8126/fan/on",
+      "off_url": "http://127.0.0.1:8126/fan/off"
+    }
+  ],
+  "groups": [
+    { "id": "g1", "name": "Office", "type": "Room", "lights": ["1", "2"] }
+  ],
+  "rules": [
+    { "name": "Fan auto-on", "time": "23:50", "actions": { "3": { "on": true } } }
+  ]
+}

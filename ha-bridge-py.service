@@ -1,0 +1,27 @@
+[Unit]
+Description=ha-bridge-py (Alexa Hue-emulation bridge for Domoticz)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+# Adjust user and path to your installation:
+User=pi
+WorkingDirectory=/home/pi/ha-bridge-py
+ExecStart=/usr/bin/python3 -u run.py --config config.json --port 80
+
+# Automatic restart on any crash or exit:
+Restart=always
+RestartSec=5
+# Never give up, no rate limiting (run.py has its own backoff too):
+StartLimitIntervalSec=0
+
+# Allow binding port 80 as a non-root user:
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+# Light hardening:
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

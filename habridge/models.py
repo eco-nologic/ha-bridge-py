@@ -1,0 +1,83 @@
+"""Data model for virtual lights, groups, scenes and their HTTP backends."""
+
+from dataclasses import dataclass, field
+from typing import Dict, List
+
+
+@dataclass
+class LightState:
+    """Hue-compatible light state."""
+
+    on: bool = False
+    bri: int = 254
+    hue: int = 0
+    sat: int = 0
+    ct: int = 368  # color temperature in mireds (~2700K)
+    effect: str = "none"
+    colormode: str = "hs"
+    alert: str = "none"
+    mode: str = "homepattern"
+    reachable: bool = True
+
+
+@dataclass
+class Light:
+    """A virtual Alexa/Hue light backed by one or more HTTP URLs."""
+
+    id: str
+    name: str
+    # Optional name shown to Alexa; when empty, `name` is used. Kept separate
+    # from `name` so Domoticz renames never clobber the Alexa name.
+    name_override: str = ""
+    # When False the light is hidden from the Hue API (not exposed to Alexa);
+    # it stays fully manageable from the web UI. Toggled per device.
+    exposed: bool = True
+    light_type: str = "Dimmable light"  # or "On/Off light"
+    model_id: str = "HB-Light"
+    unique_id: str = ""
+    sw_version: str = "1.0.0"
+
+    # Backend endpoints (ha-bridge style). Any may be empty to disable.
+    on_url: str = ""
+    off_url: str = ""
+    dim_url: str = ""
+    color_url: str = ""
+    status_url: str = ""
+    method: str = "GET"
+    headers: Dict[str, str] = field(default_factory=dict)
+    body: str = ""
+
+    state: LightState = field(default_factory=LightState)
+
+    @property
+    def uniqueid(self) -> str:
+        return self.unique_id or f"habridge-{self.id}"
+
+    @property
+    def alexa_name(self) -> str:
+        return self.name_override or self.name
+
+    @property
+    def supports_color(self) -> bool:
+        return bool(self.color_url)
+
+
+@dataclass
+class Group:
+    """A named bundle of lights controllable as one unit."""
+
+    id: str
+    name: str
+    lights: List[str] = field(default_factory=list)  # light ids
+    group_type: str = "Room"  # Hue group type ("Room" or "Zone")
+
+
+@dataclass
+class Scene:
+    """A saved snapshot of light states, activatable on demand."""
+
+    id: str
+    name: str
+    # light_id -> {"on": bool, "bri": int, "hue"?: int, "sat"?: int, "ct"?: int}
+    states: Dict[str, dict] = field(default_factory=dict)
+    last_activated: str = ""

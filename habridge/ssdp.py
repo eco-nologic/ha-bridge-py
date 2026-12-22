@@ -1,0 +1,168 @@
+"""SSDP/UPnP responder so Alexa discovers us as a Hue bridge.
+
+The pure helpers (parse_headers, matches_search, build_response,
+build_alive_notification) are unit-testable without touching a network. When a
+matching M-SEARCH arrives we also push a throttled event to the in-memory feed
+so the web UI can show that a device (typically an Echo) is discovering us.
+"""
+
+import logging
+import socket
+import struct
+import threading
+import time
+
+from .events import KIND_DISCOVERY, events
+
+log = logging.getLogger("habridge.ssdp")
+
+SSDP_MULTICAST_ADDR = "239.255.255.250"
+SSDP_PORT = 1900
+
+# Search targets we answer. Alexa probes for basic:1 and ssdp:all.
+SEARCH_TARGETS = {
+    "ssdp:all",
+    "upnp:rootdevice",
+    "urn:schemas-upnp-org:device:basic:1",
+    "schemas-upnp-org:device:basic:1",
+    "urn:schemas-upnp-org:device:wanipconnection:1",
+    "urn:schemas-upnp-org:service:wanipconnection:1",
+}
+
+
+def parse_headers(message: str) -> dict:
+    headers = {}
+    for line in message.split("\r\n")[1:]:
+        if not line or ":" not in line:
+            continue
+        key, value = line.split(":", 1)
+        headers[key.strip().lower()] = value.strip()
+    return headers
+
+
+def matches_search(st: str) -> bool:
+    return st.strip().strip('"').lower() in SEARCH_TARGETS
+
+
+def build_response(location: str, usn: str, st: str = "urn:schemas-upnp-org:device:basic:1") -> bytes:
+    return (
+        "HTTP/1.1 200 OK\r\n"
+        "CACHE-CONTROL: max-age=1800\r\n"
+        "EXT:\r\n"
+        f"LOCATION: {location}\r\n"
+        "SERVER: habridge-py/1.0 UPnP/1.0\r\n"
+        f"ST: {st}\r\n"
+        f"USN: {usn}::urn-schemas-upnp-org:device:basic:1\r\n"
+        "\r\n"
+    ).encode("utf-8")
+
+
+def build_alive_notification(location: str, usn: str) -> bytes:
+    return (
+        "NOTIFY * HTTP/1.1\r\n"
+        f"HOST: {SSDP_MULTICAST_ADDR}:{SSDP_PORT}\r\n"
+        "CACHE-CONTROL: max-age=1800\r\n"
+        f"LOCATION: {location}\r\n"
+        "SERVER: habridge-py/1.0 UPnP/1.0\r\n"
+        f"NT: {usn}\r\n"
+        "NTS: ssdp:alive\r\n"
+        f"USN: {usn}::urn-schemas-upnp-org:device:basic:1\r\n"
+        "\r\n"
+    ).encode("utf-8")
+
+
+class SSDPResponder(threading.Thread):
+    """Listens for M-SEARCH probes and answers them with our LOCATION."""
+
+    def __init__(self, location: str, usn: str, bind_port: int = SSDP_PORT,
+                 announce_interval: int = 60, discovery_throttle: int = 60):
+        super().__init__(daemon=True)
+        self.location = location
+        self.usn = usn
+        self.bind_port = bind_port
+        self.announce_interval = announce_interval
+        # Minimum seconds between "discovery probe" events per source IP, so a
+        # chatty Echo does not flood the event feed. Bounded dict keeps memory flat.
+        self.discovery_throttle = discovery_throttle
+        self._last_discovery: dict = {}
+        self._stop = threading.Event()
+        self._sock = None
+
+    def start_socket(self) -> None:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        except OSError:
+            pass
+        sock.bind(("", self.bind_port))
+        mreq = struct.pack("4sl", socket.inet_aton(SSDP_MULTICAST_ADDR), socket.INADDR_ANY)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        sock.settimeout(1.0)
+        self._sock = sock
+
+    def run(self) -> None:
+        try:
+            self.start_socket()
+        except OSError as exc:
+            log.warning("SSDP socket failed to start (%s); continuing without SSDP", exc)
+            return
+
+        self.announce()
+        while not self._stop.is_set():
+            try:
+                data, addr = self._sock.recvfrom(4096)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            self._handle(data, addr)
+
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+
+    def _handle(self, data: bytes, addr) -> None:
+        try:
+            message = data.decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001
+            return
+        if not message.upper().startswith("M-SEARCH"):
+            return
+        headers = parse_headers(message)
+        if not matches_search(headers.get("st", "")):
+            return
+        try:
+            self._sock.sendto(build_response(self.location, self.usn), addr)
+        except OSError as exc:
+            log.warning("failed to send SSDP response: %s", exc)
+            return
+        self._note_discovery(addr[0])
+
+    def _note_discovery(self, ip: str) -> None:
+        """Emit a throttled discovery event so the UI shows a probe was answered.
+
+        Alexa re-probes every ~30s, so at most one event per source IP per
+        ``discovery_throttle`` seconds is recorded. Stale IPs are pruned to keep
+        the tracking dict bounded in memory.
+        """
+        now = time.monotonic()
+        if len(self._last_discovery) > 64:
+            cutoff = now - self.discovery_throttle
+            self._last_discovery = {ip: t for ip, t in self._last_discovery.items() if t >= cutoff}
+        if now - self._last_discovery.get(ip, 0.0) < self.discovery_throttle:
+            return
+        self._last_discovery[ip] = now
+        events.emit(KIND_DISCOVERY, f"Discovery probe from {ip}")
+
+    def announce(self) -> None:
+        if not self._sock:
+            return
+        try:
+            self._sock.sendto(build_alive_notification(self.location, self.usn), (SSDP_MULTICAST_ADDR, SSDP_PORT))
+        except OSError:
+            pass
+
+    def stop(self) -> None:
+        self._stop.set()

@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Runtime state — generated on the Pi, may contain credentials.
+# Never commit these (they are recreated / pulled from Domoticz).
+devices.json
+scenes.json
+domoticz.json
+admin.json
+*.log
+
+# Smoke-test state files (local development only)
+smoke-admin.json
+smoke-domoticz.json
+smoke-devices.json
+smoke-scenes.json
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

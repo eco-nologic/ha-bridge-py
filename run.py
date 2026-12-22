@@ -1,0 +1,219 @@
+"""Entry point: python run.py --config config.json
+
+SD-card friendly flow:
+  1. Manual devices from config.json are loaded fresh.
+  2. Cached devices (devices.json) are read at startup.
+  3. One pull from Domoticz, then the result is saved to devices.json.
+     Use the web UI "Pull from Domoticz" button (POST /pull) to pull again.
+
+Logs stay in memory (a bounded ring buffer viewable in the web UI) so nothing
+is written to the SD card just for logging.
+"""
+
+import argparse
+import logging
+import os
+import socket
+import sys
+import time
+
+from habridge import store
+from habridge.config import load_config
+from habridge.persistence import load_devices, load_scenes, save_devices
+from habridge.server import make_server
+from habridge.ssdp import SSDPResponder
+
+
+def _detect_ip() -> str:
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("8.8.8.8", 80))
+        ip = sock.getsockname()[0]
+        sock.close()
+        return ip
+    except OSError:
+        return "127.0.0.1"
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="ha-bridge-py: Hue-emulating Alexa bridge")
+    parser.add_argument("--config", default="config.json", help="Path to JSON config")
+    parser.add_argument("--host", default="0.0.0.0", help="Bind address for the HTTP server")
+    parser.add_argument("--port", type=int, default=80, help="HTTP port (80 recommended for Alexa)")
+    parser.add_argument("--advertise-ip", default="", help="IP used in SSDP LOCATION (default: auto-detect)")
+    parser.add_argument("--devices", default="devices.json", help="Device cache file (written on pull)")
+    parser.add_argument("--scenes", default="scenes.json", help="Scene cache file (written on scene changes)")
+    parser.add_argument("--domoticz-config", default="domoticz.json", help="Domoticz connection settings (writable from the web UI)")
+    parser.add_argument("--admin-config", default="admin.json", help="Management login settings (writable from the web UI)")
+    parser.add_argument("--no-pull", action="store_true", help="Skip the startup Domoticz pull (use cache only)")
+    parser.add_argument("--no-ssdp", action="store_true", help="Disable SSDP responder (testing)")
+    parser.add_argument("-v", "--verbose", action="store_true", help="Debug logging")
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+    # Keep logs unbuffered when stdout is redirected (systemd, nohup, ...).
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
+
+    # In-memory log ring buffer for the web UI log viewer (no disk writes).
+    from habridge.logbuffer import install as install_log_buffer
+
+    install_log_buffer("habridge")
+
+    # In-memory event feed shown by the web UI "Activity" section.
+    from habridge.events import KIND_DOMOTICZ
+    from habridge.events import events as event_feed
+
+    try:
+        bridge, lights, domoticz, groups, rules = load_config(args.config)
+    except FileNotFoundError:
+        print(f"Config file not found: {args.config}", file=sys.stderr)
+        return 2
+
+    # Settings saved from the web UI (domoticz.json) override config.json, so
+    # a connection configured through the GUI survives restarts.
+    from habridge.persistence import load_domoticz_config
+
+    saved_domoticz = load_domoticz_config(args.domoticz_config)
+    if saved_domoticz.get("url"):
+        domoticz = {**domoticz, **saved_domoticz}
+
+    # Management login (admin.json); an empty username means auth disabled.
+    from habridge.persistence import load_admin_config
+
+    admin_auth = load_admin_config(args.admin_config)
+
+    # 1. Manual devices from config are always fresh.
+    for light in lights:
+        store.bridge_store.add_light(light)
+    store.bridge_store.bridge = bridge
+
+    # Groups come from config (stable definitions).
+    for group in groups:
+        store.bridge_store.groups[group.id] = group
+
+    # 2. Cached devices (previous Domoticz discoveries) are read at startup.
+    cached = load_devices(args.devices)
+    for light in cached:
+        if light.id not in store.bridge_store.lights:
+            store.bridge_store.add_light(light)
+
+    # Cached scenes are read at startup too.
+    for scene in load_scenes(args.scenes):
+        store.bridge_store.scenes[scene.id] = scene
+
+    # 3. Pull once from Domoticz, then persist. Pull again via the web UI.
+    domoticz_url = str(domoticz.get("url", "") or "")
+    pulled = 0
+    pull_error = None
+    if domoticz_url and not args.no_pull:
+        from habridge.domoticz import sync_devices
+
+        pulled, pull_error = sync_devices(
+            store.bridge_store,
+            domoticz_url,
+            str(domoticz.get("username", "") or ""),
+            str(domoticz.get("password", "") or ""),
+        )
+        if pull_error:
+            # Never crash on an unreachable server: print *why* and continue
+            # from the cache. The reason also lands in the UI activity feed.
+            print(f"Domoticz pull failed: {pull_error}", file=sys.stderr)
+            event_feed.emit(KIND_DOMOTICZ, f"Startup pull failed: {pull_error}")
+        else:
+            event_feed.emit(
+                KIND_DOMOTICZ,
+                f"Startup pull: {pulled} new device(s), {len(store.bridge_store.lights)} total",
+            )
+
+    # Only write the cache when something changed or the file is missing,
+    # to keep SD card writes minimal on steady-state boots.
+    if pulled or not os.path.exists(args.devices):
+        save_devices(args.devices, store.bridge_store)
+
+    advertise_ip = args.advertise_ip or _detect_ip()
+
+    httpd = make_server((args.host, args.port))
+    httpd.devices_path = args.devices
+    httpd.scenes_path = args.scenes
+    httpd.domoticz_cfg = domoticz
+    httpd.domoticz_config_path = args.domoticz_config
+    httpd.admin_auth = admin_auth
+    httpd.admin_config_path = args.admin_config
+    httpd.rules = rules
+    actual_port = httpd.server_address[1]
+    location = f"http://{advertise_ip}:{actual_port}/description.xml"
+    usn = f"uuid:{bridge.get('bridge_id', '221788FFFE000000')}"
+
+    ssdp = None
+    if not args.no_ssdp:
+        ssdp = SSDPResponder(location, usn)
+        ssdp.start()
+
+    scheduler = None
+    if rules:
+        from habridge.rules import RulesScheduler
+
+        scheduler = RulesScheduler(store.bridge_store, rules)
+        scheduler.start()
+
+    print(f"ha-bridge-py listening on {args.host}:{actual_port}")
+    print(f"Web UI:         http://{advertise_ip}:{actual_port}/")
+    print(f"SSDP LOCATION:  {location}")
+    print(
+        f"Devices: {len(store.bridge_store.lights)} total "
+        f"({len(cached)} from cache, {pulled} newly pulled from Domoticz)"
+    )
+    print(
+        f"Groups: {len(store.bridge_store.groups)} | "
+        f"Scenes: {len(store.bridge_store.scenes)} | "
+        f"Rules: {len(rules)}"
+    )
+    if admin_auth.get("username"):
+        print(f"Management auth: enabled (user: {admin_auth['username']})")
+    else:
+        print("Management auth: disabled (open on the LAN)")
+
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if scheduler:
+            scheduler.stop()
+        if ssdp:
+            ssdp.stop()
+        httpd.shutdown()
+    return 0
+
+
+def _supervised(argv) -> int:
+    """Restart main() on unexpected crashes, with an exponential backoff.
+
+    Clean exits (e.g. a missing config file returning a non-zero code) pass
+    through untouched. Under systemd, ``Restart=always`` additionally covers
+    hard crashes this loop cannot catch (e.g. the interpreter itself dying);
+    the two layers coexist because this loop keeps the process alive.
+    """
+    backoff = 1
+    while True:
+        try:
+            return main(argv)
+        except KeyboardInterrupt:
+            return 130
+        except Exception:
+            logging.getLogger("habridge").exception(
+                "ha-bridge-py crashed; restarting in %ss", backoff
+            )
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 30)
+
+
+if __name__ == "__main__":
+    raise SystemExit(_supervised(sys.argv[1:]))
