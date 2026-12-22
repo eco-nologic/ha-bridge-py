@@ -58,33 +58,83 @@ def description_xml(urlbase: str = "", name: str = None, uuid: str = None, seria
 
 
 def light_json(light) -> dict:
+    """Alexa-facing Hue payload for one light.
+
+    Mirrors the Philips wire format the old Java ha-bridge served (its
+    ``DeviceResponse``): real Philips model ids, "Philips" as manufacturer
+    and no management extras. Alexa's Hue skill is picky about this shape,
+    so match it exactly — non-color lights only carry on/bri/alert/reachable
+    (the Java bridge's Gson omitted every null field).
+    """
     st = light.state
-    light_type = light.light_type
-    if light.supports_color and light_type in ("Dimmable light", "On/Off light"):
-        light_type = "Extended color light"
-    return {
-        "state": {
+    if light.supports_color:
+        state = {
             "on": st.on,
             "bri": st.bri,
             "hue": st.hue,
             "sat": st.sat,
             "ct": st.ct,
-            "effect": st.effect,
+            "effect": "none",
+            "xy": [0.3146, 0.3303],
             "colormode": st.colormode,
             "alert": st.alert,
-            "mode": st.mode,
             "reachable": st.reachable,
-        },
-        "type": light_type,
+        }
+        meta = {
+            "type": "Extended color light",
+            "modelid": "LCT015",
+            "swversion": "1.46.13_r26312",
+            "swconfigid": "52E3234B",
+            "productid": "Philips-LCT015-1-A19ECLv5",
+            "productname": "Hue color lamp",
+        }
+    else:
+        state = {
+            "on": st.on,
+            "bri": st.bri,
+            "alert": st.alert,
+            "reachable": st.reachable,
+        }
+        meta = {"type": "Dimmable light", "modelid": "LWB007", "swversion": "66012040"}
+    return {
+        "state": state,
         "name": light.alexa_name,
-        "source_name": light.name,
-        # Management flag: False = hidden from Alexa (web UI still sees it).
-        "exposed": light.exposed,
-        "modelid": light.model_id,
-        "manufacturername": "habridge-py",
         "uniqueid": light.uniqueid,
-        "swversion": light.sw_version,
+        "manufacturername": "Philips",
+        **meta,
     }
+
+
+def admin_light_json(light) -> dict:
+    """Management payload for /status and the web UI.
+
+    The Alexa wire format plus the internal light type (the UI needs
+    "On/Off light"/"Sensor" to pick widgets) and the management flags.
+    """
+    payload = light_json(light)
+    payload["type"] = "Extended color light" if light.supports_color else light.light_type
+    payload["source_name"] = light.name
+    payload["exposed"] = light.exposed
+    return payload
+
+
+def public_light_id(internal_id: str) -> str:
+    """Hue API id for a store light id.
+
+    Domoticz pulls key lights ``domo-<idx>``; real bridges — and the old
+    Java ha-bridge — expose numeric ids, which is what Alexa's Hue skill
+    expects, so the prefix is stripped on the wire.
+    """
+    return internal_id[len("domo-"):] if internal_id.startswith("domo-") else internal_id
+
+
+def resolve_light_id(requested: str):
+    """Map an incoming light id (numeric wire id or internal store id) to
+    the store key, or ``None`` when no light matches."""
+    if requested in bridge_store.lights:
+        return requested
+    candidate = "domo-" + requested
+    return candidate if candidate in bridge_store.lights else None
 
 
 def group_json(group) -> dict:
@@ -128,7 +178,7 @@ def group_json(group) -> dict:
         "type": group.group_type,
         "modelid": "HB-Group",
         "class": "RenderingGroup",
-        "lights": member_ids,
+        "lights": [public_light_id(lid) for lid in member_ids],
     }
 
 
@@ -140,7 +190,7 @@ def scene_json(scene) -> dict:
         "source_name": scene.name,
         "type": "Room",
         "lightstates": {
-            lid: {
+            public_light_id(lid): {
                 "on": bool(s.get("on", False)),
                 "bri": int(s.get("bri", 254)),
                 **({"hue": int(s["hue"]), "sat": int(s.get("sat", 0))} if "hue" in s else {}),

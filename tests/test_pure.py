@@ -12,8 +12,12 @@ Functions:
         test_discovery_event_emitted_and_throttled: answered probes appear
             in the event feed once per IP.
     TestHuePayloads: tests for hue payload builders.
-        test_light_json_defaults: light JSON has expected default state.
-        test_alexa_name_override: name_override wins as "name".
+        test_light_json_defaults: light JSON mirrors the Philips wire format.
+        test_light_json_color: color lights carry the LCT015 color shape.
+        test_alexa_name_override: name_override wins as "name"; the admin
+            payload keeps source_name/exposed for the web UI.
+        test_public_light_id_and_resolve: domo- ids lose the prefix on the
+            wire and resolve back to the store key.
         test_description_xml_contains_hue_markers: description XML keeps
             the Philips/Hue markers Alexa expects.
 """
@@ -91,20 +95,54 @@ class TestHuePayloads(unittest.TestCase):
     """Tests for the hue JSON and description XML builders."""
 
     def test_light_json_defaults(self):
-        """light_json fills in names and a default off/bri state."""
+        """light_json mirrors the Philips wire format, no management extras."""
         light = Light(id="1", name="Test", on_url="http://example.invalid/on")
         payload = hue.light_json(light)
         self.assertEqual(payload["name"], "Test")
-        self.assertEqual(payload["source_name"], "Test")
+        self.assertEqual(payload["manufacturername"], "Philips")
+        self.assertEqual(payload["type"], "Dimmable light")
+        self.assertEqual(payload["modelid"], "LWB007")
         self.assertFalse(payload["state"]["on"])
         self.assertIn("bri", payload["state"])
+        self.assertNotIn("source_name", payload)
+        self.assertNotIn("exposed", payload)
+        self.assertNotIn("mode", payload["state"])
+
+    def test_light_json_color(self):
+        """Color lights carry the LCT015 shape with color state fields."""
+        light = Light(id="domo-2", name="Color", color_url="http://example.invalid/c")
+        payload = hue.light_json(light)
+        self.assertEqual(payload["type"], "Extended color light")
+        self.assertEqual(payload["modelid"], "LCT015")
+        self.assertIn("hue", payload["state"])
+        self.assertIn("xy", payload["state"])
 
     def test_alexa_name_override(self):
-        """name_override is exposed as "name"; the original stays source_name."""
+        """name_override is exposed as "name"; the admin payload keeps the
+        Domoticz source name and the exposed flag for the web UI."""
         light = Light(id="2", name="Domoticz Name", name_override="Bureau Lamp")
         payload = hue.light_json(light)
         self.assertEqual(payload["name"], "Bureau Lamp")
-        self.assertEqual(payload["source_name"], "Domoticz Name")
+        admin = hue.admin_light_json(light)
+        self.assertEqual(admin["source_name"], "Domoticz Name")
+        self.assertTrue(admin["exposed"])
+        self.assertEqual(admin["name"], "Bureau Lamp")
+
+    def test_public_light_id_and_resolve(self):
+        """domo- ids lose the prefix on the wire and resolve back."""
+        from habridge import store as store_mod
+        self.assertEqual(hue.public_light_id("domo-8"), "8")
+        self.assertEqual(hue.public_light_id("manual-1"), "manual-1")
+        saved = dict(store_mod.bridge_store.lights)
+        try:
+            store_mod.bridge_store.lights.clear()
+            store_mod.bridge_store.lights["domo-8"] = Light(id="domo-8", name="x")
+            self.assertEqual(hue.resolve_light_id("8"), "domo-8")
+            self.assertEqual(hue.resolve_light_id("domo-8"), "domo-8")
+            self.assertIsNone(hue.resolve_light_id("99"))
+        finally:
+            store_mod.bridge_store.lights.clear()
+            store_mod.bridge_store.lights.update(saved)
 
     def test_description_xml_contains_hue_markers(self):
         """description_xml keeps the Philips Bridge markers Alexa checks."""

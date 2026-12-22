@@ -94,8 +94,9 @@ class ApiTokenTests(unittest.TestCase):
 
     def test_pairing_issues_a_working_token(self):
         """While the link window is open, POST /api mints a usable token."""
-        status, _ = self._request("POST", "/api", [{"devicetype": "myapp#phone"}])
-        self.assertEqual(status, 403)  # link disabled
+        status, body = self._request("POST", "/api", [{"devicetype": "myapp#phone"}])
+        self.assertEqual(status, 200)
+        self.assertEqual(body[0]["error"]["type"], 101)  # link disabled
 
         import time
         self.httpd.link_until = time.monotonic() + 60

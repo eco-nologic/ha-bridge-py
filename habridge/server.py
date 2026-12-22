@@ -168,7 +168,7 @@ class HueRequestHandler(ManagementHandler):
             self._send(
                 200,
                 {
-                    "lights": {lid: hue.light_json(l) for lid, l in self._visible_lights().items()},
+                    "lights": {hue.public_light_id(lid): hue.light_json(l) for lid, l in self._visible_lights().items()},
                     "groups": {gid: hue.group_json(g) for gid, g in bridge_store.groups.items()},
                     "scenes": {sid: hue.scene_json(s) for sid, s in self._visible_scenes().items()},
                     "config": hue.config_json(bridge_store.bridge),
@@ -196,12 +196,13 @@ class HueRequestHandler(ManagementHandler):
             return
 
         if sub == "/lights":
-            self._send(200, {lid: hue.light_json(l) for lid, l in self._visible_lights().items()})
+            self._send(200, {hue.public_light_id(lid): hue.light_json(l) for lid, l in self._visible_lights().items()})
             return
 
         match = _LIGHT_RE.match(sub)
         if match:
-            light = bridge_store.lights.get(match.group(1))
+            key = hue.resolve_light_id(match.group(1))
+            light = bridge_store.lights.get(key) if key else None
             if light and light.exposed:
                 self._send(200, hue.light_json(light))
             else:
@@ -250,9 +251,12 @@ class HueRequestHandler(ManagementHandler):
             # Like a real bridge, pairing is refused when the button has not
             # been "pressed". The devicetype label is kept for the UI/log.
             if time.monotonic() >= getattr(self.server, "link_until", 0.0):
+                # Same shape the real bridge (and the old Java ha-bridge)
+                # returns: HTTP 200 carrying Hue error type 101.
                 self._send(
-                    403,
-                    {"error": 'link disabled — press "Allow link" in the web UI first'},
+                    200,
+                    [{"error": {"type": 101, "address": "/",
+                                "description": "link button not pressed"}}],
                 )
                 return
             body = self._read_json_body()
@@ -398,8 +402,9 @@ class HueRequestHandler(ManagementHandler):
         Both are management actions persisted to devices.json when a path is
         configured — the only per-light disk writes in the whole app.
         """
+        store_key = hue.resolve_light_id(light_id)
         with bridge_store.lock:
-            light = bridge_store.lights.get(light_id)
+            light = bridge_store.lights.get(store_key) if store_key else None
             if light is None:
                 self._send(404, {"error": f"light {light_id} not found"})
                 return
@@ -470,17 +475,29 @@ class HueRequestHandler(ManagementHandler):
 
     def _set_state(self, light_id: str, body: dict) -> None:
         """Apply a Hue state update to one light and forward it to the backend."""
+        store_key = hue.resolve_light_id(light_id)
         with bridge_store.lock:
-            light = bridge_store.lights.get(light_id)
+            light = bridge_store.lights.get(store_key) if store_key else None
             if light is None:
                 self._send(404, {"error": f"light {light_id} not found"})
                 return
             success, url = apply_changes(light, body)
         # Backend call runs outside the lock so a slow device never blocks others.
         fire(light, url)
+        # Real Hue (and the old Java bridge) answer with an array of
+        # single-key success objects carrying raw values — one per attribute.
         self._send(
             200,
-            {"success": {f"/lights/{light_id}/state/{key}": value for key, value in success.items()}},
+            [
+                {
+                    "success": {
+                        f"/lights/{light_id}/state/{key}": (
+                            value["value"] if isinstance(value, dict) and "value" in value else value
+                        )
+                    }
+                }
+                for key, value in success.items()
+            ],
         )
 
     def _group_action(self, group_id: str, body: dict) -> None:

@@ -42,7 +42,7 @@ handshake to break.
   **reason** when Domoticz cannot be reached (also printed on the console)
 - **Link window**: Hue-style pairing control — *Allow link* opens a 240-second
   window that then closes by itself, *Disable link* closes it at once. Default:
-  **link disabled**; pairing is refused (403) while the window is closed
+  **link disabled**; pairing is refused (Hue error 101) while the window is closed
 - **Error reporting to Domoticz**: bridge errors (failing device commands,
   unexpected crashes) are reported back through Domoticz — a *Setup → Log*
   Error entry plus your configured notification subsystems (Pushover, mobile
@@ -347,7 +347,7 @@ UDN/serial so Alexa can keep recognizing the same bridge.
 2. In the web UI, press **Allow link** (Alexa link section) — like pressing the
    link button on a real Hue bridge. The window closes automatically after
    240 seconds; the default state is **link disabled** and nothing is saved to
-   disk. Pairing requests (`POST /api`) are refused with 403 while it is closed.
+   disk. Pairing requests (`POST /api`) are refused with Hue error 101 while it is closed.
 3. In the Alexa app: **Devices → Add → Light → Amazon Echo → discover**, or simply
    say *“Alexa, discover devices.”*
 4. The bridge appears as a Hue bridge and pairs during the open window.

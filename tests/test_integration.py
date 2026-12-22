@@ -23,7 +23,7 @@ Functions:
         test_status_endpoint: /status reports username and lights.
         test_pull_endpoint_syncs_and_saves: /pull imports and persists devices.
         test_pull_reports_domoticz_failure_reason: failed pull reports why.
-        test_link_disabled_by_default: pairing refused (403) until link opens.
+        test_link_disabled_by_default: pairing refused (Hue error 101) until link opens.
         test_link_window_allows_and_disables: link window opens/closes pairing.
         test_link_window_auto_expires: link window closes at its deadline.
         test_events_endpoint_lists_entries: /events lists recent entries.
@@ -123,6 +123,27 @@ class TestHueServer(unittest.TestCase):
         self.assertIn("1", payload)
         self.assertEqual(payload["1"]["name"], "Test Lamp")
 
+    def test_numeric_wire_ids_for_domoticz_lights(self):
+        """Domoticz ids (domo-<idx>) surface as numeric ids to Alexa."""
+        store.bridge_store.add_light(
+            Light(id="domo-42", name="Plug",
+                  on_url=f"http://127.0.0.1:{self.backend_port}/on")
+        )
+        try:
+            _, lights = self._request("GET", "/api/testuser/lights")
+            self.assertIn("42", lights)
+            self.assertNotIn("domo-42", lights)
+            _, light = self._request("GET", "/api/testuser/lights/42")
+            self.assertEqual(light["name"], "Plug")
+            self.assertEqual(light["manufacturername"], "Philips")
+            status, payload = self._request(
+                "PUT", "/api/testuser/lights/42/state", {"on": True}
+            )
+            self.assertEqual(status, 200)
+            self.assertIn("/lights/42/state/on", payload[0]["success"])
+        finally:
+            store.bridge_store.lights.pop("domo-42", None)
+
     def test_description_xml(self):
         """/description.xml identifies the bridge like a Philips one."""
         url = f"http://127.0.0.1:{self.port}/description.xml"
@@ -136,7 +157,7 @@ class TestHueServer(unittest.TestCase):
         backend_calls.clear()
         status, payload = self._request("PUT", "/api/testuser/lights/1/state", {"on": True})
         self.assertEqual(status, 200)
-        self.assertTrue(payload["success"]["/lights/1/state/on"]["value"])
+        self.assertTrue(payload[0]["success"]["/lights/1/state/on"])
         self.assertIn("/on", backend_calls)
 
         _, light = self._request("GET", "/api/testuser/lights/1")
@@ -243,12 +264,13 @@ class TestHueServer(unittest.TestCase):
             events.clear()
 
     def test_link_disabled_by_default(self):
-        """Pairing is refused (403) until the link window is opened."""
+        """Pairing is refused (Hue error 101) until the link window opens."""
         # No credentials needed for pairing requests themselves (Hue API).
         url = f"http://127.0.0.1:{self.port}/api"
-        with self.assertRaises(urllib.error.HTTPError) as ctx:
-            urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"), timeout=5)
-        self.assertEqual(ctx.exception.code, 403)
+        req = urllib.request.Request(url, data=b"", method="POST")
+        with urllib.request.urlopen(req, timeout=5) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        self.assertEqual(payload[0]["error"]["type"], 101)
 
     def test_link_window_allows_and_disables(self):
         """Allow link opens a window (pairing works, event emitted);
@@ -272,9 +294,11 @@ class TestHueServer(unittest.TestCase):
             status, payload = self._request("PUT", "/api/testuser/link", {"open": False})
             self.assertEqual(status, 200)
             self.assertFalse(payload["link_open"])
-            with self.assertRaises(urllib.error.HTTPError) as ctx:
-                urllib.request.urlopen(urllib.request.Request(url, data=b"", method="POST"), timeout=5)
-            self.assertEqual(ctx.exception.code, 403)
+            with urllib.request.urlopen(
+                urllib.request.Request(url, data=b"", method="POST"), timeout=5
+            ) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            self.assertEqual(payload[0]["error"]["type"], 101)
         finally:
             self._request("PUT", "/api/testuser/link", {"open": False})
             events.clear()
@@ -286,12 +310,12 @@ class TestHueServer(unittest.TestCase):
         try:
             self._request("PUT", "/api/testuser/link", {"open": True})
             self.httpd.link_until = _time.monotonic() - 1  # simulate the 240s timeout
-            with self.assertRaises(urllib.error.HTTPError) as ctx:
-                urllib.request.urlopen(
-                    urllib.request.Request(f"http://127.0.0.1:{self.port}/api", data=b"", method="POST"),
-                    timeout=5,
-                )
-            self.assertEqual(ctx.exception.code, 403)
+            with urllib.request.urlopen(
+                urllib.request.Request(f"http://127.0.0.1:{self.port}/api", data=b"", method="POST"),
+                timeout=5,
+            ) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            self.assertEqual(payload[0]["error"]["type"], 101)
             _, payload = self._request("GET", "/status")
             self.assertFalse(payload["link"]["open"])
         finally:
@@ -339,7 +363,9 @@ class TestHueServer(unittest.TestCase):
 
             _, light = self._request("GET", "/api/testuser/lights/1")
             self.assertEqual(light["name"], "Bureau")
-            self.assertEqual(light["source_name"], "Test Lamp")
+            self.assertNotIn("source_name", light)  # the wire format stays clean
+            _, status_payload = self._request("GET", "/status")
+            self.assertEqual(status_payload["lights"]["1"]["source_name"], "Test Lamp")
             self.assertTrue(os.path.exists(devices_path))
 
             # Empty name is rejected.

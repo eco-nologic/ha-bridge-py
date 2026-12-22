@@ -62,7 +62,7 @@ class ManagementHandler(RequestHandler):
                 "password_set": bool(auth.get("password")),
                 "must_change": bool(auth.get("must_change")),
             },
-            "lights": {lid: hue.light_json(l) for lid, l in bridge_store.lights.items()},
+            "lights": {lid: hue.admin_light_json(l) for lid, l in bridge_store.lights.items()},
             "groups": {
                 gid: {
                     "name": g.name,
