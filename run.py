@@ -55,6 +55,11 @@ def main(argv=None) -> int:
     parser.add_argument("--domoticz-config", default="domoticz.json", help="Domoticz connection settings (writable from the web UI)")
     parser.add_argument("--admin-config", default="admin.json", help="Management login settings (writable from the web UI)")
     parser.add_argument("--no-pull", action="store_true", help="Skip the startup Domoticz pull (use cache only)")
+    parser.add_argument("--import-habridge", default="", metavar="DEVICE_DB",
+                        help="Import the old Java ha-bridge device.db: keeps its Alexa names "
+                             "and hides devices it did not expose (migration feature)")
+    parser.add_argument("--no-parity", action="store_true",
+                        help="With --import-habridge: keep every switchable device exposed")
     parser.add_argument("--no-ssdp", action="store_true", help="Disable SSDP responder (testing)")
     parser.add_argument("-v", "--verbose", action="store_true", help="Debug logging")
     args = parser.parse_args(argv)
@@ -147,9 +152,30 @@ def main(argv=None) -> int:
                 f"Startup pull: {pulled} new device(s), {len(store.bridge_store.lights)} total",
             )
 
+    # Migration feature: import the old Java ha-bridge configuration (its
+    # device.db keeps the familiar Alexa names and exposure parity).
+    imported = False
+    if args.import_habridge:
+        from habridge.migration import import_old_bridge
+
+        summary = import_old_bridge(
+            store.bridge_store, args.import_habridge, parity=not args.no_parity
+        )
+        imported = True
+        print(
+            f"Old ha-bridge import: {len(summary['imported'])} device(s) imported, "
+            f"{summary['hidden']} hidden for Alexa parity, {len(summary['missing'])} missing, "
+            f"{len(summary['scenes'])} scene(s) to recreate",
+            file=sys.stderr,
+        )
+        for name in summary["missing"]:
+            print(f"  not found in Domoticz: {name}", file=sys.stderr)
+        for name in summary["scenes"]:
+            print(f"  recreate as a native scene: {name}", file=sys.stderr)
+
     # Only write the cache when something changed or the file is missing,
     # to keep SD card writes minimal on steady-state boots.
-    if pulled or not os.path.exists(args.devices):
+    if pulled or imported or not os.path.exists(args.devices):
         save_devices(args.devices, store.bridge_store)
 
     advertise_ip = args.advertise_ip or _detect_ip()

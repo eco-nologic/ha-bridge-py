@@ -284,6 +284,38 @@ buffer, nothing is written to the SD card — and the view auto-refreshes while
 open. `GET /logs` returns the same entries as JSON; `POST /logs/clear` empties
 the buffer.
 
+## Migrating from the old Java ha-bridge
+
+The bridge can import the configuration of the original Java ha-bridge
+(so Alexa keeps seeing the same device names and the same exposed set):
+
+```
+python3 run.py --import-habridge /path/to/habridge/data/device.db
+```
+
+Usually combined with the first Domoticz pull:
+
+```
+python3 run.py --config config.json --import-habridge /home/pi/habridge/data/device.db
+```
+
+What it does:
+
+- each old device name becomes the **Alexa name** (`name_override`) of the
+  matching Domoticz device (matched through its Domoticz idx in the command
+  URL) — familiar names in the Alexa app, no manual renaming
+- **exposure parity**: devices the old bridge did not expose are hidden from
+  Alexa (still pullable and re-enableable from the web UI); use
+  `--no-parity` to keep every switchable device exposed instead
+- old **scene** devices are reported (recreate them natively with *Save
+  scene*) and devices missing from Domoticz are listed on stderr
+- the import is idempotent: keeping the flag on just re-applies the names
+
+`deploy/` contains a complete scripted migration for the Raspberry Pi
+(`migrate.sh`: pull + import + systemd service swap for the old
+`habridge.service`), plus `pi-config.json` which reuses the old bridge's
+UDN/serial so Alexa can keep recognizing the same bridge.
+
 ## Alexa setup
 
 1. Start the bridge on the same network as your Echo.
